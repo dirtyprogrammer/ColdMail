@@ -33,6 +33,8 @@ const EMPTY_SEQUENCES: EmailSequence[] = [];
 
 function CampaignDetailsContent() {
   const toast = useToast();
+  const toastError = toast.error;
+  const toastInfo = toast.info;
   const params = useParams<{ id: string }>();
   const targetId = decodeURIComponent(params.id || "");
 
@@ -132,14 +134,14 @@ function CampaignDetailsContent() {
         setCampaignLoaded(true);
       } catch (error) {
         if (!cancelled) {
-          toast.error("Campaign data could not be loaded", error instanceof Error ? error.message : "Please refresh and try again.");
+          toastError("Campaign data could not be loaded", error instanceof Error ? error.message : "Please refresh and try again.");
           setCampaignLoaded(true);
         }
       }
     }
     void loadWorkspaceData();
     return () => { cancelled = true; };
-  }, [targetId, setCampaigns, setLeads, setSequences, toast]);
+  }, [targetId, setCampaigns, setLeads, setSequences, toastError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -247,7 +249,7 @@ function CampaignDetailsContent() {
         String(item.id) === targetId ? { ...item, leadIds: result.recipientIds || [] } : item
       ));
       if ((result.excludedCount || 0) > 0) {
-        toast.info("Some recipients were excluded", result.message);
+        toastInfo("Some recipients were excluded", result.message);
       }
     } catch (error) {
       toast.error("Recipient update failed", error instanceof Error ? error.message : "Please try again.");
