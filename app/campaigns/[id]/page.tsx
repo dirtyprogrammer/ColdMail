@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -55,6 +55,51 @@ function CampaignDetailsContent() {
   const [emailBody, setEmailBody] = useState("");
   const [showSendReview, setShowSendReview] = useState(false);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [draftSaveState, setDraftSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
+
+  useEffect(() => {
+    let cancelled = false;
+    setDraftLoaded(false);
+    setDraftSaveState("loading");
+    fetch(`/api/campaigns/${encodeURIComponent(targetId)}/draft`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load the saved campaign email.");
+        return response.json();
+      })
+      .then((result: { draft?: { subject?: string; body?: string } | null }) => {
+        if (cancelled) return;
+        setEmailSubject(result.draft?.subject || "");
+        setEmailBody(result.draft?.body || "");
+        setDraftSaveState("saved");
+        setDraftLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDraftSaveState("error");
+        setDraftLoaded(true);
+      });
+    return () => { cancelled = true; };
+  }, [targetId]);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
+    setDraftSaveState("saving");
+    const timeout = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/campaigns/${encodeURIComponent(targetId)}/draft`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subject: emailSubject, body: emailBody }),
+        });
+        if (!response.ok) throw new Error("Draft save failed.");
+        setDraftSaveState("saved");
+      } catch {
+        setDraftSaveState("error");
+      }
+    }, 700);
+    return () => window.clearTimeout(timeout);
+  }, [draftLoaded, targetId, emailSubject, emailBody]);
 
   const campaign = safeCampaigns.find((item) => String(item.id) === targetId);
 
