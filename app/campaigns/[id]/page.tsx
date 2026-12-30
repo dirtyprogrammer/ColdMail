@@ -55,13 +55,11 @@ function CampaignDetailsContent() {
   const [emailBody, setEmailBody] = useState("");
   const [showSendReview, setShowSendReview] = useState(false);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
-  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [draftLoadedFor, setDraftLoadedFor] = useState<string | null>(null);
   const [draftSaveState, setDraftSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
 
   useEffect(() => {
     let cancelled = false;
-    setDraftLoaded(false);
-    setDraftSaveState("loading");
     fetch(`/api/campaigns/${encodeURIComponent(targetId)}/draft`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load the saved campaign email.");
@@ -72,24 +70,20 @@ function CampaignDetailsContent() {
         setEmailSubject(result.draft?.subject || "");
         setEmailBody(result.draft?.body || "");
         setDraftSaveState("saved");
-        setDraftLoaded(true);
+        setDraftLoadedFor(targetId);
       })
       .catch(() => {
         if (cancelled) return;
         setDraftSaveState("error");
-        setDraftLoaded(true);
+        setDraftLoadedFor(targetId);
       });
     return () => { cancelled = true; };
   }, [targetId]);
 
   useEffect(() => {
-    if (!draftLoaded) return;
-    if (!emailSubject.trim() && !emailBody.trim()) {
-      setDraftSaveState("saved");
-      return;
-    }
-    setDraftSaveState("saving");
+    if (draftLoadedFor !== targetId) return;
     const timeout = window.setTimeout(async () => {
+      setDraftSaveState("saving");
       try {
         const response = await fetch(`/api/campaigns/${encodeURIComponent(targetId)}/draft`, {
           method: "PUT",
@@ -103,7 +97,7 @@ function CampaignDetailsContent() {
       }
     }, 700);
     return () => window.clearTimeout(timeout);
-  }, [draftLoaded, targetId, emailSubject, emailBody]);
+  }, [draftLoadedFor, targetId, emailSubject, emailBody]);
 
   const campaign = safeCampaigns.find((item) => String(item.id) === targetId);
 
@@ -355,11 +349,16 @@ function CampaignDetailsContent() {
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-[#7D8E84]">
+            <div>
+              <p className="text-xs text-[#7D8E84]">
               {assignedSet.size} recipient{assignedSet.size === 1 ? "" : "s"} assigned ·
               {" "}{safeLeads.filter((lead) => assignedSet.has(String(lead.id)) &&
                 lead.status !== "unsubscribed" && lead.status !== "bounced").length} not marked unsubscribed or bounced
-            </p>
+              </p>
+              <p className={`mt-1 text-xs ${draftSaveState === "error" ? "text-red-600" : "text-[#7D8E84]"}`} aria-live="polite">
+                {draftSaveState === "loading" ? "Loading saved email..." : draftSaveState === "saving" ? "Saving..." : draftSaveState === "saved" ? "Saved to your account" : "Could not save to your account"}
+              </p>
+            </div>
             <Button
               variant="secondary"
               size="sm"
