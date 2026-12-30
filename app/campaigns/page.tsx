@@ -29,6 +29,7 @@ const EMPTY_CAMPAIGNS: Campaign[] = [];
 
 export default function CampaignsPage() {
   const toast = useToast();
+  const showToastError = toast.error;
   const [campaigns, setCampaigns] = useLocalStorageValue<Campaign[]>(
     STORAGE_KEYS.campaigns,
     EMPTY_CAMPAIGNS
@@ -57,13 +58,13 @@ export default function CampaignsPage() {
         setCampaigns(mapped);
       } catch (error) {
         if (!cancelled) {
-          toast.error("Campaigns could not be refreshed", error instanceof Error ? error.message : "Please try again.");
+          showToastError("Campaigns could not be refreshed", error instanceof Error ? error.message : "Please try again.");
         }
       }
     }
     void loadCampaigns();
     return () => { cancelled = true; };
-  }, [setCampaigns, toast]);
+  }, [setCampaigns, showToastError]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
