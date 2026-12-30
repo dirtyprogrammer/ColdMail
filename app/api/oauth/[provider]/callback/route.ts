@@ -138,6 +138,19 @@ export async function GET(
       Date.now() + Math.max(0, tokens.expires_in || 0) * 1000
     ).toISOString();
 
+    // Google may omit refresh_token on later consents. Preserve the previously
+    // stored encrypted refresh token rather than overwriting it with null.
+    const { data: previousTokens } = await admin
+      .from("email_account_tokens")
+      .select("encrypted_refresh_token")
+      .eq("account_id", account.id)
+      .eq("user_id", auth.user.id)
+      .maybeSingle();
+
+    const encryptedRefreshToken = tokens.refresh_token
+      ? encryptSecret(tokens.refresh_token, encryptionKey)
+      : previousTokens?.encrypted_refresh_token || null;
+
     const { error: tokenError } = await admin
       .from("email_account_tokens")
       .upsert(
@@ -145,9 +158,7 @@ export async function GET(
           account_id: account.id,
           user_id: auth.user.id,
           encrypted_access_token: encryptSecret(tokens.access_token, encryptionKey),
-          encrypted_refresh_token: tokens.refresh_token
-            ? encryptSecret(tokens.refresh_token, encryptionKey)
-            : null,
+          encrypted_refresh_token: encryptedRefreshToken,
           token_expires_at: expiresAt,
           scopes: (tokens.scope || "").split(" ").filter(Boolean),
         },
