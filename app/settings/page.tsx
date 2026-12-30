@@ -89,6 +89,7 @@ export default function SettingsPage() {
   const [deleteText, setDeleteText] = useState("");
   const [migrating, setMigrating] = useState(false);
   const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [testSendingId, setTestSendingId] = useState<string | null>(null);
   const supabaseReady = isSupabaseConfigured();
 
   useEffect(() => {
@@ -216,6 +217,33 @@ export default function SettingsPage() {
     }
     setEmailAccounts(updated);
     toast.success("Account removed");
+  }
+
+  async function handleGmailSelfTest(account: EmailAccount) {
+    if (!window.confirm(`Send one test email to your own connected Gmail address (${account.email})?`)) {
+      return;
+    }
+    setTestSendingId(String(account.id));
+    try {
+      const response = await fetch("/api/email-accounts/test-send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: account.id,
+          confirmation: "SEND_TEST_TO_MY_CONNECTED_ACCOUNT",
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error("Gmail test failed", data.error || "Could not send the test email.");
+        return;
+      }
+      toast.success("Test email sent", "Check the inbox of your connected Gmail account.");
+    } catch {
+      toast.error("Gmail test failed", "Could not reach the local ColdMail server.");
+    } finally {
+      setTestSendingId(null);
+    }
   }
 
   async function handleUpdatePassword() {
@@ -594,6 +622,18 @@ export default function SettingsPage() {
                       </div>
                     </div>
                   </div>
+                  {account.status === "connected" && account.provider.toLowerCase() === "gmail" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={testSendingId === String(account.id)}
+                        onClick={() => handleGmailSelfTest(account)}
+                      >
+                        <Mail size={13} /> Send self-test
+                      </Button>
+                    </div>
+                  )}
                   {account.status === "demo" && <div className="flex flex-wrap items-center gap-2">
                     {account.isDefault ? (
                       <Badge variant="success">
