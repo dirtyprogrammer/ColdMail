@@ -84,6 +84,10 @@ function CampaignDetailsContent() {
 
   useEffect(() => {
     if (!draftLoaded) return;
+    if (!emailSubject.trim() && !emailBody.trim()) {
+      setDraftSaveState("saved");
+      return;
+    }
     setDraftSaveState("saving");
     const timeout = window.setTimeout(async () => {
       try {
