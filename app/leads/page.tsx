@@ -50,6 +50,7 @@ async function apiError(response: Response, fallback: string): Promise<string> {
 
 export default function LeadsPage() {
   const toast = useToast();
+  const showToastError = toast.error;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [leads, setLeads] = useState<Lead[]>(EMPTY_LEADS);
@@ -122,14 +123,14 @@ export default function LeadsPage() {
         }
         if (!cancelled) setLeads(allRows.map(mapLeadRow));
       } catch (error) {
-        if (!cancelled) toast.error("Could not load leads", error instanceof Error ? error.message : "Please refresh and try again.");
+        if (!cancelled) showToastError("Could not load leads", error instanceof Error ? error.message : "Please refresh and try again.");
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
     void load();
     return () => { cancelled = true; };
-  }, [toast.error]);
+  }, [showToastError]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
