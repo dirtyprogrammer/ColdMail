@@ -57,6 +57,13 @@ function CampaignDetailsContent() {
   const [emailSubject, setEmailSubject] = useState("");
   const [emailBody, setEmailBody] = useState("");
   const [showSendReview, setShowSendReview] = useState(false);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewData, setReviewData] = useState<{
+    recipients: Array<{ id: string; name: string; email: string; status: string; eligibleBySuppressionChecks: boolean }>;
+    selectedAccount: { id: string; email: string; provider: string; status: string; is_default: boolean } | null;
+    sendingEnabled: boolean;
+    permissionTrackingAvailable: boolean;
+  } | null>(null);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
   const [draftLoadedFor, setDraftLoadedFor] = useState<string | null>(null);
   const [draftSaveState, setDraftSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -215,6 +222,22 @@ function CampaignDetailsContent() {
       }
     } catch (error) {
       toast.error("Campaign update failed", error instanceof Error ? error.message : "Please try again.");
+    }
+  }
+
+  async function openCampaignReview() {
+    setShowSendReview(true);
+    setReviewLoading(true);
+    setReviewData(null);
+    try {
+      const response = await fetch(`/api/campaigns/${encodeURIComponent(targetId)}/review`, { cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Campaign review could not be loaded.");
+      setReviewData(result);
+    } catch (error) {
+      toast.error("Campaign review failed", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setReviewLoading(false);
     }
   }
 
@@ -444,7 +467,7 @@ function CampaignDetailsContent() {
             </p>
           </div>
           <Button
-            onClick={() => setShowSendReview(true)}
+            onClick={() => void openCampaignReview()}
             disabled={assignedSet.size === 0}
           >
             <Send size={15} /> Send Campaign
@@ -507,21 +530,78 @@ function CampaignDetailsContent() {
         </div>
       </Card>
 
-      <ConfirmDialog
-        open={showSendReview}
-        onClose={() => setShowSendReview(false)}
-        onConfirm={() => {
-          setShowSendReview(false);
-          toast.error(
-            "Campaign sending is not ready yet",
-            "Your email is saved in this page while we connect the secure sending queue. No email was sent."
-          );
-        }}
-        title="Review campaign before sending"
-        description={`This campaign has ${assignedSet.size} assigned recipients. Check the subject, message, and recipient list before sending. Unsubscribed and bounced contacts must remain excluded. Campaign delivery is not connected yet, so this action will not send email.`}
-        confirmLabel="Check sending readiness"
-        variant="primary"
-      />
+      {showSendReview && (
+        <Card className="mb-6 border border-[#DCE5DE] p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-[#14241E]">Campaign review</h3>
+              <p className="mt-1 text-xs text-[#66786E]">Review the sender and recipient eligibility before any delivery can be considered.</p>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => setShowSendReview(false)}>Close review</Button>
+          </div>
+
+          {reviewLoading ? (
+            <div className="py-6"><LoadingState label="Checking recipients and sender..." /></div>
+          ) : reviewData ? (
+            <div className="mt-5 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg bg-[#FAFCFA] p-3">
+                  <p className="text-xs text-[#7D8E84]">Assigned recipients</p>
+                  <p className="mt-1 text-xl font-bold text-[#14241E]">{reviewData.recipients.length}</p>
+                </div>
+                <div className="rounded-lg bg-[#FAFCFA] p-3">
+                  <p className="text-xs text-[#7D8E84]">Pass suppression checks</p>
+                  <p className="mt-1 text-xl font-bold text-[#14241E]">{reviewData.recipients.filter((recipient) => recipient.eligibleBySuppressionChecks).length}</p>
+                </div>
+                <div className="rounded-lg bg-[#FAFCFA] p-3">
+                  <p className="text-xs text-[#7D8E84]">Excluded</p>
+                  <p className="mt-1 text-xl font-bold text-[#14241E]">{reviewData.recipients.filter((recipient) => !recipient.eligibleBySuppressionChecks).length}</p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#E5ECE6] p-4">
+                <p className="text-xs font-semibold text-[#66786E]">Sending account</p>
+                {reviewData.selectedAccount ? (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-[#14241E]">{reviewData.selectedAccount.email} · {reviewData.selectedAccount.provider}</span>
+                    <Badge variant={reviewData.selectedAccount.status === "connected" ? "success" : "warning"}>{reviewData.selectedAccount.status}</Badge>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-amber-700">No sending account is selected for this campaign.</p>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-[#E5ECE6]">
+                <p className="border-b border-[#E5ECE6] px-4 py-3 text-xs font-semibold text-[#66786E]">Recipient eligibility</p>
+                <div className="max-h-64 divide-y divide-[#EEF3EF] overflow-y-auto">
+                  {reviewData.recipients.map((recipient) => (
+                    <div key={recipient.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[#14241E]">{recipient.name}</p>
+                        <p className="truncate text-xs text-[#7D8E84]">{recipient.email}</p>
+                      </div>
+                      <Badge variant={recipient.eligibleBySuppressionChecks ? "success" : "danger"}>
+                        {recipient.eligibleBySuppressionChecks ? "Passes suppression checks" : "Excluded"}
+                      </Badge>
+                    </div>
+                  ))}
+                  {reviewData.recipients.length === 0 && (
+                    <p className="px-4 py-5 text-sm text-[#7D8E84]">No recipients are assigned.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-semibold">Delivery is not available yet</p>
+                <p className="mt-1 text-xs leading-5">The current database does not record recipient permission, so passing suppression checks does not prove that a contact agreed to receive outreach. Add permission records and review the applicable email rules before enabling delivery. No emails will be sent from this review.</p>
+                <p className="mt-2 text-xs">Server sending switch: {reviewData.sendingEnabled ? "enabled" : "disabled"} · Permission tracking: not implemented</p>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-4 text-sm text-red-600">Could not load the review details. Close this panel and try again.</p>
+          )}
+        </Card>
+      )}
 
       <Card className="p-6">
         <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[#173D30]">
