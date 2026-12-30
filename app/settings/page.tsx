@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   User,
@@ -89,6 +89,29 @@ export default function SettingsPage() {
   const [migrating, setMigrating] = useState(false);
   const [updatingPassword, setUpdatingPassword] = useState(false);
   const supabaseReady = isSupabaseConfigured();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("provider") !== "gmail") return;
+    const result = params.get("oauth");
+    const messages: Record<string, string> = {
+      connected: "Gmail connected successfully. Your OAuth tokens are stored securely.",
+      denied: "Google authorization was cancelled.",
+      invalid_state: "The OAuth session expired or could not be verified. Please try again.",
+      server_not_configured: "The server OAuth configuration is incomplete.",
+      token_exchange_failed: "Google could not complete the authorization. Please try again.",
+      profile_lookup_failed: "ColdMail could not verify the Google account profile.",
+      account_storage_failed: "The Gmail account could not be saved. Check the Supabase email account table.",
+      token_storage_failed: "The account was found, but its encrypted credentials could not be saved.",
+      account_activation_failed: "Credentials were saved, but the account could not be marked connected.",
+      connection_failed: "Gmail connection failed. Please try again.",
+    };
+    if (result && messages[result]) {
+      if (result === "connected") toast.success("Gmail connected", messages[result]);
+      else toast.error("Gmail connection", messages[result]);
+      window.history.replaceState({}, "", "/settings");
+    }
+  }, [toast]);
 
   function updateField<K extends keyof UserSettings>(
     field: K,
@@ -483,13 +506,21 @@ export default function SettingsPage() {
               <div>
                 <h3 className="font-bold text-[#14241E]">Email Accounts</h3>
                 <p className="text-xs text-[#7D8E84]">
-                  Demo mode — OAuth integration arrives in Phase 7.
+                  Connect your Gmail account securely with Google OAuth.
                 </p>
               </div>
             </div>
-            <Button size="sm" onClick={() => setShowAddEmail(true)}>
-              <Plus size={15} /> Add demo account
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                onClick={() => window.location.assign("/api/oauth/gmail/start")}
+              >
+                <Mail size={15} /> Connect Gmail
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setShowAddEmail(true)}>
+                <Plus size={15} /> Add demo account
+              </Button>
+            </div>
           </div>
 
           {safeAccounts.length === 0 ? (
@@ -499,7 +530,7 @@ export default function SettingsPage() {
                 No email accounts added
               </p>
               <p className="mt-1 text-xs text-[#7D8E84]">
-                Real Gmail &amp; Outlook OAuth will be connected in Phase 7.
+                Connect Gmail above to authorize your account. Demo accounts are not connected to Google.
               </p>
             </div>
           ) : (
@@ -713,7 +744,7 @@ export default function SettingsPage() {
         open={showAddEmail}
         onClose={() => setShowAddEmail(false)}
         title="Add demo email account"
-        description="This does not connect to Gmail or Outlook. Real OAuth is added in Phase 7."
+        description="This creates a local demo entry only. Use Connect Gmail for a real Google OAuth connection."
         maxWidth="sm"
       >
         <form onSubmit={addEmailAccount} className="space-y-4">
