@@ -256,7 +256,15 @@ function CampaignDetailsContent() {
     }
   }
 
-  if (!campaignLoaded) {\n    return (\n      <AppShell title="Campaign" breadcrumb="Workspace / Campaigns">\n        <LoadingState label="Loading campaign data..." />\n      </AppShell>\n    );\n  }\n\n  if (!campaign) {
+  if (!campaignLoaded) {
+    return (
+      <AppShell title="Campaign" breadcrumb="Workspace / Campaigns">
+        <LoadingState label="Loading campaign data..." />
+      </AppShell>
+    );
+  }
+
+  if (!campaign) {
     return (
       <AppShell title="Campaign not found" breadcrumb="Workspace / Campaigns">
         <Card className="p-8 text-center">
