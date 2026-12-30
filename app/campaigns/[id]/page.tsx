@@ -40,8 +40,8 @@ function CampaignDetailsContent() {
     STORAGE_KEYS.campaigns,
     EMPTY_CAMPAIGNS
   );
-  const [leads] = useLocalStorageValue<Lead[]>(STORAGE_KEYS.leads, EMPTY_LEADS);
-  const [sequences] = useLocalStorageValue<EmailSequence[]>(
+  const [leads, setLeads] = useLocalStorageValue<Lead[]>(STORAGE_KEYS.leads, EMPTY_LEADS);
+  const [sequences, setSequences] = useLocalStorageValue<EmailSequence[]>(
     STORAGE_KEYS.sequences,
     EMPTY_SEQUENCES
   );
@@ -50,6 +50,7 @@ function CampaignDetailsContent() {
   const safeLeads = Array.isArray(leads) ? leads : EMPTY_LEADS;
   const safeSequences = Array.isArray(sequences) ? sequences : EMPTY_SEQUENCES;
 
+  const [campaignLoaded, setCampaignLoaded] = useState(false);
   const [confirmActivate, setConfirmActivate] = useState(false);
   const [emailSubject, setEmailSubject] = useState("");
   const [emailBody, setEmailBody] = useState("");
@@ -57,6 +58,88 @@ function CampaignDetailsContent() {
   const [showEmailPreview, setShowEmailPreview] = useState(false);
   const [draftLoadedFor, setDraftLoadedFor] = useState<string | null>(null);
   const [draftSaveState, setDraftSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadWorkspaceData() {
+      try {
+        const [campaignResponse, leadsResponse, sequencesResponse] = await Promise.all([
+          fetch(`/api/campaigns/${encodeURIComponent(targetId)}`, { cache: "no-store" }),
+          fetch("/api/leads?limit=100", { cache: "no-store" }),
+          fetch("/api/sequences", { cache: "no-store" }),
+        ]);
+        if (!campaignResponse.ok) throw new Error("Campaign could not be loaded.");
+        if (!leadsResponse.ok) throw new Error("Leads could not be loaded.");
+        if (!sequencesResponse.ok) throw new Error("Sequences could not be loaded.");
+        const [campaignResult, leadsResult, sequencesResult] = await Promise.all([
+          campaignResponse.json(),
+          leadsResponse.json(),
+          sequencesResponse.json(),
+        ]);
+        if (cancelled) return;
+        const row = campaignResult.campaign as Record<string, unknown>;
+        const recipientRows = Array.isArray(row.campaign_recipients)
+          ? row.campaign_recipients as Array<{ lead_id: string }>
+          : [];
+        const loadedCampaign: Campaign = {
+          id: String(row.id),
+          name: String(row.name || ""),
+          description: String(row.description || ""),
+          status: row.status as CampaignStatus,
+          sequenceId: row.sequence_id ? String(row.sequence_id) : undefined,
+          leadIds: recipientRows.map((recipient) => recipient.lead_id),
+          createdAt: String(row.created_at || new Date().toISOString()),
+          updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+        };
+        setCampaigns((previous) => [
+          loadedCampaign,
+          ...(Array.isArray(previous) ? previous.filter((item) => String(item.id) !== targetId) : []),
+        ]);
+        const leadRows = Array.isArray(leadsResult.leads) ? leadsResult.leads as Array<Record<string, unknown>> : [];
+        setLeads(leadRows.map((lead) => ({
+          id: String(lead.id),
+          name: String(lead.name || ""),
+          email: String(lead.email || ""),
+          company: String(lead.company || ""),
+          jobTitle: String(lead.job_title || ""),
+          phone: String(lead.phone || ""),
+          website: String(lead.website || ""),
+          status: lead.status as Lead["status"],
+          tags: Array.isArray(lead.tags) ? lead.tags as string[] : [],
+          notes: String(lead.notes || ""),
+          createdAt: String(lead.created_at || ""),
+          updatedAt: String(lead.updated_at || ""),
+        })));
+        const sequenceRows = Array.isArray(sequencesResult.sequences) ? sequencesResult.sequences as Array<Record<string, unknown>> : [];
+        setSequences(sequenceRows.map((sequence) => {
+          const steps = Array.isArray(sequence.sequence_steps) ? sequence.sequence_steps as Array<Record<string, unknown>> : [];
+          return {
+            id: String(sequence.id),
+            name: String(sequence.name || ""),
+            description: String(sequence.description || ""),
+            status: sequence.status as EmailSequence["status"],
+            steps: steps.length,
+            emailSteps: steps.map((step) => ({
+              id: String(step.id),
+              subject: String(step.subject || ""),
+              content: String(step.content || ""),
+              delay: Number(step.delay_days || 0),
+            })),
+            createdAt: String(sequence.created_at || ""),
+            updatedAt: sequence.updated_at ? String(sequence.updated_at) : undefined,
+          };
+        }));
+        setCampaignLoaded(true);
+      } catch (error) {
+        if (!cancelled) {
+          toast.error("Campaign data could not be loaded", error instanceof Error ? error.message : "Please refresh and try again.");
+          setCampaignLoaded(true);
+        }
+      }
+    }
+    void loadWorkspaceData();
+    return () => { cancelled = true; };
+  }, [targetId, setCampaigns, setLeads, setSequences, toast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,19 +184,35 @@ function CampaignDetailsContent() {
 
   const campaign = safeCampaigns.find((item) => String(item.id) === targetId);
 
-  function updateCampaign(patch: Partial<Campaign>, message?: string) {
+  async function updateCampaign(patch: Partial<Campaign>, message?: string) {
     if (!campaign) return;
-    const now = new Date().toISOString();
-    setCampaigns((prev) =>
-      (Array.isArray(prev) ? prev : []).map((item) =>
-        String(item.id) === String(campaign.id)
-          ? { ...item, ...patch, updatedAt: now }
-          : item
-      )
-    );
-    if (message) {
-      addActivity("Campaign updated", message, "campaign");
-      toast.success("Campaign updated", message);
+    const payload: Record<string, unknown> = {};
+    if (patch.name !== undefined) payload.name = patch.name;
+    if (patch.description !== undefined) payload.description = patch.description;
+    if (patch.status !== undefined) payload.status = patch.status;
+    if (patch.sequenceId !== undefined) payload.sequenceId = patch.sequenceId || null;
+    try {
+      const response = await fetch(`/api/campaigns/${encodeURIComponent(targetId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Campaign update failed.");
+      const now = new Date().toISOString();
+      setCampaigns((prev) =>
+        (Array.isArray(prev) ? prev : []).map((item) =>
+          String(item.id) === String(campaign.id)
+            ? { ...item, ...patch, updatedAt: now }
+            : item
+        )
+      );
+      if (message) {
+        addActivity("Campaign updated", message, "campaign");
+        toast.success("Campaign updated", message);
+      }
+    } catch (error) {
+      toast.error("Campaign update failed", error instanceof Error ? error.message : "Please try again.");
     }
   }
 
@@ -129,17 +228,33 @@ function CampaignDetailsContent() {
     );
   }
 
-  function toggleLeadAssignment(leadId: EntityId) {
+  async function toggleLeadAssignment(leadId: EntityId) {
     if (!campaign) return;
     const current = new Set((campaign.leadIds || []).map((id) => String(id)));
     const key = String(leadId);
     const nextIds = current.has(key)
       ? (campaign.leadIds || []).filter((id) => String(id) !== key)
       : [...(campaign.leadIds || []), leadId];
-    updateCampaign({ leadIds: nextIds });
+    try {
+      const response = await fetch(`/api/campaigns/${encodeURIComponent(targetId)}/recipients`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadIds: nextIds.map(String) }),
+      });
+      const result = await response.json() as { recipientIds?: string[]; excludedCount?: number; message?: string; error?: string };
+      if (!response.ok) throw new Error(result.error || "Recipient assignment failed.");
+      setCampaigns((prev) => (Array.isArray(prev) ? prev : []).map((item) =>
+        String(item.id) === targetId ? { ...item, leadIds: result.recipientIds || [] } : item
+      ));
+      if ((result.excludedCount || 0) > 0) {
+        toast.info("Some recipients were excluded", result.message);
+      }
+    } catch (error) {
+      toast.error("Recipient update failed", error instanceof Error ? error.message : "Please try again.");
+    }
   }
 
-  if (!campaign) {
+  if (!campaignLoaded) {\n    return (\n      <AppShell title="Campaign" breadcrumb="Workspace / Campaigns">\n        <LoadingState label="Loading campaign data..." />\n      </AppShell>\n    );\n  }\n\n  if (!campaign) {
     return (
       <AppShell title="Campaign not found" breadcrumb="Workspace / Campaigns">
         <Card className="p-8 text-center">
