@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -22,7 +22,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
 import { STORAGE_KEYS, useLocalStorageValue } from "@/lib/storage";
 import { addActivity } from "@/app/lib/activity";
-import { createId, formatDate } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import type { Campaign } from "@/lib/types";
 
 const EMPTY_CAMPAIGNS: Campaign[] = [];
@@ -35,6 +35,36 @@ export default function CampaignsPage() {
   );
   const safeCampaigns = Array.isArray(campaigns) ? campaigns : EMPTY_CAMPAIGNS;
 
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCampaigns() {
+      try {
+        const response = await fetch("/api/campaigns", { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load campaigns from your account.");
+        const result = await response.json() as { campaigns?: Array<Record<string, unknown>> };
+        if (cancelled) return;
+        const rows = Array.isArray(result.campaigns) ? result.campaigns : [];
+        const mapped: Campaign[] = rows.map((row) => ({
+          id: String(row.id),
+          name: String(row.name || ""),
+          description: String(row.description || ""),
+          status: row.status as Campaign["status"],
+          sequenceId: row.sequence_id ? String(row.sequence_id) : undefined,
+          leadIds: [],
+          createdAt: String(row.created_at || new Date().toISOString()),
+          updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+        }));
+        setCampaigns(mapped);
+      } catch (error) {
+        if (!cancelled) {
+          toast.error("Campaigns could not be refreshed", error instanceof Error ? error.message : "Please try again.");
+        }
+      }
+    }
+    void loadCampaigns();
+    return () => { cancelled = true; };
+  }, [setCampaigns, toast]);
+
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [showModal, setShowModal] = useState(false);
@@ -43,7 +73,7 @@ export default function CampaignsPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
 
-  function handleCreate(e: React.FormEvent<HTMLFormElement>) {
+  async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -51,18 +81,27 @@ export default function CampaignsPage() {
       return;
     }
 
-    const now = new Date().toISOString();
-    const newCampaign: Campaign = {
-      id: createId(),
-      name: trimmedName,
-      description: description.trim(),
-      status: "Draft",
-      leadIds: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    setCampaigns((prev) => [newCampaign, ...(Array.isArray(prev) ? prev : [])]);
+    try {
+      const response = await fetch("/api/campaigns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmedName, description: description.trim(), status: "Draft" }),
+      });
+      const result = await response.json() as { campaign?: Record<string, unknown>; error?: string };
+      if (!response.ok || !result.campaign) {
+        throw new Error(result.error || "Campaign could not be created.");
+      }
+      const row = result.campaign;
+      const newCampaign: Campaign = {
+        id: String(row.id),
+        name: String(row.name || trimmedName),
+        description: String(row.description || ""),
+        status: row.status as Campaign["status"],
+        leadIds: [],
+        createdAt: String(row.created_at || new Date().toISOString()),
+        updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+      };
+      setCampaigns((prev) => [newCampaign, ...(Array.isArray(prev) ? prev.filter((item) => String(item.id) !== String(newCampaign.id)) : [])]);
     addActivity(
       "New campaign created",
       `${newCampaign.name} was added to your campaigns.`,
@@ -70,25 +109,37 @@ export default function CampaignsPage() {
     );
     toast.success("Campaign created", newCampaign.name);
 
-    setName("");
-    setDescription("");
-    setShowModal(false);
+      setName("");
+      setDescription("");
+      setShowModal(false);
+    } catch (error) {
+      toast.error("Campaign creation failed", error instanceof Error ? error.message : "Please try again.");
+    }
   }
 
-  function handleDeleteConfirm() {
+  async function handleDeleteConfirm() {
     if (!campaignToDelete) return;
-    setCampaigns((prev) =>
-      (Array.isArray(prev) ? prev : []).filter(
-        (item) => String(item.id) !== String(campaignToDelete.id)
-      )
-    );
+    try {
+      const response = await fetch(`/api/campaigns/${encodeURIComponent(String(campaignToDelete.id))}`, {
+        method: "DELETE",
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Campaign could not be deleted.");
+      setCampaigns((prev) =>
+        (Array.isArray(prev) ? prev : []).filter(
+          (item) => String(item.id) !== String(campaignToDelete.id)
+        )
+      );
     addActivity(
       "Campaign deleted",
       `${campaignToDelete.name} was removed from your campaigns.`,
       "campaign"
     );
-    toast.success("Campaign deleted", campaignToDelete.name);
-    setCampaignToDelete(null);
+      toast.success("Campaign deleted", campaignToDelete.name);
+      setCampaignToDelete(null);
+    } catch (error) {
+      toast.error("Campaign deletion failed", error instanceof Error ? error.message : "Please try again.");
+    }
   }
 
   const filteredCampaigns = safeCampaigns.filter((campaign) => {
