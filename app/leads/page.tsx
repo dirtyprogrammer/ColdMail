@@ -23,7 +23,7 @@ import { useToast } from "@/components/ui/Toast";
 import { addActivity, deleteActivity } from "@/app/lib/activity";
 import { leadsToCsv, parseLeadsCsv } from "@/lib/csv";
 import { downloadFile, formatDate, isValidEmail } from "@/lib/utils";
-import type { EntityId, Lead, LeadStatus } from "@/lib/types";
+import type { Lead, LeadStatus } from "@/lib/types";
 
 const EMPTY_LEADS: Lead[] = [];
 const PAGE_SIZE = 15;
@@ -81,7 +81,7 @@ export default function LeadsPage() {
         if (!response.ok) throw new Error(await apiError(response, "Could not load leads."));
         const body = await response.json();
         let rows = Array.isArray(body.leads) ? body.leads as LeadRow[] : [];
-        const total = Number(body.pagination?.total ?? rows.length);
+        let total = Number(body.pagination?.total ?? rows.length);
         const migrationKey = "coldmail-leads-migrated-to-supabase";
         if (total === 0 && !window.localStorage.getItem(migrationKey)) {
           const raw = window.localStorage.getItem("coldmail-leads");
@@ -106,6 +106,7 @@ export default function LeadsPage() {
           if (!refreshed.ok) throw new Error(await apiError(refreshed, "Could not reload leads."));
           const refreshedBody = await refreshed.json();
           rows = Array.isArray(refreshedBody.leads) ? refreshedBody.leads as LeadRow[] : [];
+          total = Number(refreshedBody.pagination?.total ?? rows.length);
         } else if (total > 0) window.localStorage.setItem(migrationKey, "true");
 
         const allRows = [...rows];
@@ -128,7 +129,7 @@ export default function LeadsPage() {
     }
     void load();
     return () => { cancelled = true; };
-  }, [toast]);
+  }, [toast.error]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
