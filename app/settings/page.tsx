@@ -63,6 +63,7 @@ export default function SettingsPage() {
   const safeAccounts = Array.isArray(emailAccounts)
     ? emailAccounts
     : EMPTY_ACCOUNTS;
+  const [connectedAccounts, setConnectedAccounts] = useState<EmailAccount[]>([]);
 
   const [draftSettings, setDraftSettings] = useState<UserSettings | null>(null);
   const settings: UserSettings = draftSettings ?? {
@@ -89,6 +90,37 @@ export default function SettingsPage() {
   const [migrating, setMigrating] = useState(false);
   const [updatingPassword, setUpdatingPassword] = useState(false);
   const supabaseReady = isSupabaseConfigured();
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadConnectedAccounts() {
+      try {
+        const response = await fetch("/api/email-accounts", { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load connected accounts.");
+        const accounts: EmailAccount[] = (data.accounts || []).map((account: {
+          id: string;
+          email: string;
+          provider: EmailAccount["provider"];
+          status: EmailAccount["status"];
+          is_default: boolean;
+          created_at: string;
+        }) => ({
+          id: account.id,
+          email: account.email,
+          provider: account.provider,
+          status: account.status,
+          isDefault: account.is_default,
+          createdAt: account.created_at,
+        }));
+        if (!cancelled) setConnectedAccounts(accounts);
+      } catch (error) {
+        if (!cancelled) toast.error("Email accounts unavailable", error instanceof Error ? error.message : "Could not load connected accounts.");
+      }
+    }
+    loadConnectedAccounts();
+    return () => { cancelled = true; };
+  }, [toast]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -289,6 +321,10 @@ export default function SettingsPage() {
     toast.success("Workspace exported", "Backup downloaded as JSON.");
   }
 
+  const displayedAccounts = [
+    ...connectedAccounts,
+    ...safeAccounts.filter((local) => !connectedAccounts.some((remote) => remote.email.toLowerCase() === local.email.toLowerCase())),
+  ];
   const initials = getInitials(settings.fullName, "U");
 
   return (
@@ -523,7 +559,7 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {safeAccounts.length === 0 ? (
+          {displayedAccounts.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#D3E0D7] bg-[#FAFCFA] px-4 py-10 text-center">
               <Mail size={26} className="mx-auto mb-2 text-[#8B9C92]" />
               <p className="text-sm font-medium text-[#14241E]">
@@ -535,7 +571,7 @@ export default function SettingsPage() {
             </div>
           ) : (
             <div className="space-y-3">
-              {safeAccounts.map((account) => (
+              {displayedAccounts.map((account) => (
                 <div
                   key={String(account.id)}
                   className="flex flex-col justify-between gap-3 rounded-xl border border-[#E5ECE6] bg-[#FAFCFA] p-4 sm:flex-row sm:items-center"
@@ -552,11 +588,13 @@ export default function SettingsPage() {
                         <span className="text-xs text-[#66786E]">
                           {account.provider}
                         </span>
-                        <Badge variant="warning">Demo only</Badge>
+                        <Badge variant={account.status === "connected" ? "success" : account.status === "expired" || account.status === "revoked" ? "warning" : "warning"}>
+                          {account.status === "connected" ? "Connected" : account.status === "expired" ? "Expired" : account.status === "revoked" ? "Revoked" : "Demo only"}
+                        </Badge>
                       </div>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  {account.status === "demo" && <div className="flex flex-wrap items-center gap-2">
                     {account.isDefault ? (
                       <Badge variant="success">
                         <Star size={12} /> Default
@@ -578,7 +616,7 @@ export default function SettingsPage() {
                     >
                       <Unplug size={13} /> Disconnect
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
