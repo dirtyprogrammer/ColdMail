@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Users,
   Plus,
@@ -20,24 +20,115 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
-import { STORAGE_KEYS, useLocalStorageValue } from "@/lib/storage";
 import { addActivity, deleteActivity } from "@/app/lib/activity";
 import { leadsToCsv, parseLeadsCsv } from "@/lib/csv";
-import { createId, downloadFile, formatDate, isValidEmail } from "@/lib/utils";
+import { downloadFile, formatDate, isValidEmail } from "@/lib/utils";
 import type { EntityId, Lead, LeadStatus } from "@/lib/types";
 
 const EMPTY_LEADS: Lead[] = [];
 const PAGE_SIZE = 15;
 
+type LeadRow = {
+  id: string; name: string; email: string; company: string;
+  job_title?: string | null; phone?: string | null; website?: string | null;
+  status?: LeadStatus | null; tags?: string[] | null; notes?: string | null;
+  created_at?: string | null; updated_at?: string | null;
+};
+function mapLeadRow(row: LeadRow): Lead {
+  return {
+    id: row.id, name: row.name, email: row.email, company: row.company,
+    jobTitle: row.job_title || undefined, phone: row.phone || undefined,
+    website: row.website || undefined, status: row.status || "new",
+    tags: row.tags || [], notes: row.notes || "",
+    createdAt: row.created_at || undefined, updatedAt: row.updated_at || undefined,
+  };
+}
+async function apiError(response: Response, fallback: string): Promise<string> {
+  const body = await response.json().catch(() => null);
+  return typeof body?.error === "string" ? body.error : fallback;
+}
+
 export default function LeadsPage() {
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [leads, setLeads] = useLocalStorageValue<Lead[]>(
-    STORAGE_KEYS.leads,
-    EMPTY_LEADS
-  );
+  const [leads, setLeads] = useState<Lead[]>(EMPTY_LEADS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const safeLeads = Array.isArray(leads) ? leads : EMPTY_LEADS;
+
+  const refreshLeads = async () => {
+    const rows: LeadRow[] = [];
+    let pageNumber = 1;
+    let total = 0;
+    do {
+      const response = await fetch(`/api/leads?page=${pageNumber}&limit=100`, { cache: "no-store" });
+      if (!response.ok) throw new Error(await apiError(response, "Could not load leads."));
+      const body = await response.json();
+      const batch = Array.isArray(body.leads) ? body.leads as LeadRow[] : [];
+      rows.push(...batch);
+      total = Number(body.pagination?.total ?? rows.length);
+      pageNumber += 1;
+    } while (rows.length < total);
+    setLeads(rows.map(mapLeadRow));
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const response = await fetch("/api/leads?page=1&limit=100", { cache: "no-store" });
+        if (!response.ok) throw new Error(await apiError(response, "Could not load leads."));
+        const body = await response.json();
+        let rows = Array.isArray(body.leads) ? body.leads as LeadRow[] : [];
+        const total = Number(body.pagination?.total ?? rows.length);
+        const migrationKey = "coldmail-leads-migrated-to-supabase";
+        if (total === 0 && !window.localStorage.getItem(migrationKey)) {
+          const raw = window.localStorage.getItem("coldmail-leads");
+          const legacy = raw ? JSON.parse(raw) as Lead[] : [];
+          if (Array.isArray(legacy)) {
+            for (const lead of legacy) {
+              const migrated = await fetch("/api/leads", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  name: lead.name, email: lead.email, company: lead.company || "Unknown",
+                  jobTitle: lead.jobTitle || "", phone: lead.phone || "", website: lead.website || "",
+                  status: lead.status || "new", tags: lead.tags || [], notes: lead.notes || "",
+                }),
+              });
+              if (!migrated.ok && migrated.status !== 409) {
+                throw new Error(await apiError(migrated, "Could not migrate existing leads."));
+              }
+            }
+          }
+          window.localStorage.setItem(migrationKey, "true");
+          const refreshed = await fetch("/api/leads?page=1&limit=100", { cache: "no-store" });
+          if (!refreshed.ok) throw new Error(await apiError(refreshed, "Could not reload leads."));
+          const refreshedBody = await refreshed.json();
+          rows = Array.isArray(refreshedBody.leads) ? refreshedBody.leads as LeadRow[] : [];
+        } else if (total > 0) window.localStorage.setItem(migrationKey, "true");
+
+        const allRows = [...rows];
+        let nextPage = 2;
+        while (allRows.length < total) {
+          const next = await fetch(`/api/leads?page=${nextPage}&limit=100`, { cache: "no-store" });
+          if (!next.ok) throw new Error(await apiError(next, "Could not load all leads."));
+          const nextBody = await next.json();
+          const batch = Array.isArray(nextBody.leads) ? nextBody.leads as LeadRow[] : [];
+          allRows.push(...batch);
+          if (batch.length === 0) break;
+          nextPage += 1;
+        }
+        if (!cancelled) setLeads(allRows.map(mapLeadRow));
+      } catch (error) {
+        if (!cancelled) toast.error("Could not load leads", error instanceof Error ? error.message : "Please refresh and try again.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [toast]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -80,8 +171,9 @@ export default function LeadsPage() {
     setShowForm(true);
   }
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (saving) return;
     const trimmedName = name.trim();
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedCompany = company.trim();
@@ -112,55 +204,30 @@ export default function LeadsPage() {
       return;
     }
 
-    const now = new Date().toISOString();
-
-    if (editingLead) {
-      setLeads((prev) =>
-        (Array.isArray(prev) ? prev : []).map((item) =>
-          String(item.id) === String(editingLead.id)
-            ? {
-                ...item,
-                name: trimmedName,
-                email: trimmedEmail,
-                company: trimmedCompany,
-                jobTitle: jobTitle.trim() || undefined,
-                status,
-                tags,
-                notes: notes.trim(),
-                updatedAt: now,
-              }
-            : item
-        )
-      );
-      addActivity("Lead updated", `${trimmedName} (${trimmedCompany}) was updated.`, "lead");
-      toast.success("Lead updated", trimmedName);
-    } else {
-      const activityId = addActivity(
-        "New lead added",
-        `${trimmedName} from ${trimmedCompany} was added to your contacts.`,
-        "lead"
-      );
-      const newLead: Lead = {
-        id: createId(),
-        name: trimmedName,
-        email: trimmedEmail,
-        company: trimmedCompany,
-        jobTitle: jobTitle.trim() || undefined,
-        status,
-        tags,
-        notes: notes.trim(),
-        activityId,
-        createdAt: now,
-        updatedAt: now,
-      };
-      setLeads((prev) => [newLead, ...(Array.isArray(prev) ? prev : [])]);
-      toast.success("Lead added", trimmedName);
-    }
-
-    setShowForm(false);
+    const payload = { name: trimmedName, email: trimmedEmail, company: trimmedCompany, jobTitle: jobTitle.trim(), status, tags, notes: notes.trim() };
+    setSaving(true);
+    try {
+      const response = await fetch(editingLead ? `/api/leads/${encodeURIComponent(String(editingLead.id))}` : "/api/leads", {
+        method: editingLead ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(await apiError(response, "Could not save this lead."));
+      await refreshLeads();
+      if (editingLead) {
+        addActivity("Lead updated", `${trimmedName} (${trimmedCompany}) was updated.`, "lead");
+        toast.success("Lead updated", trimmedName);
+      } else {
+        addActivity("New lead added", `${trimmedName} from ${trimmedCompany} was added to your contacts.`, "lead");
+        toast.success("Lead added", trimmedName);
+      }
+      setShowForm(false);
+    } catch (error) {
+      toast.error("Could not save lead", error instanceof Error ? error.message : "Please try again.");
+    } finally { setSaving(false); }
   }
 
-  function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
@@ -174,16 +241,26 @@ export default function LeadsPage() {
       const result = parseLeadsCsv(text, existing);
 
       if (result.leads.length > 0) {
-        setLeads((prev) => [...result.leads, ...(Array.isArray(prev) ? prev : [])]);
-        addActivity(
-          "CSV leads imported",
-          `Imported ${result.leads.length} lead(s) (${result.duplicates} duplicates, ${result.invalidRows} invalid skipped).`,
-          "lead"
-        );
-        toast.success(
-          `Imported ${result.leads.length} leads`,
-          `${result.duplicates} duplicate(s) and ${result.invalidRows} invalid row(s) skipped.`
-        );
+        let imported = 0;
+        let duplicates = result.duplicates;
+        let failed = 0;
+        for (const lead of result.leads) {
+          const response = await fetch("/api/leads", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: lead.name, email: lead.email, company: lead.company || "Unknown",
+              jobTitle: lead.jobTitle || "", phone: lead.phone || "", website: lead.website || "",
+              status: lead.status || "new", tags: lead.tags || [], notes: lead.notes || "",
+            }),
+          });
+          if (response.ok) imported += 1;
+          else if (response.status === 409) duplicates += 1;
+          else failed += 1;
+        }
+        await refreshLeads();
+        if (imported > 0) addActivity("CSV leads imported", `Imported ${imported} lead(s).`, "lead");
+        if (failed > 0) toast.error("Some leads were not imported", `${failed} row(s) failed.`);
+        if (imported > 0) toast.success(`Imported ${imported} leads`, `${duplicates} duplicates and ${result.invalidRows} invalid rows skipped.`);
       } else {
         toast.error(
           "No leads imported",
@@ -204,16 +281,19 @@ export default function LeadsPage() {
     toast.success("CSV exported", `${safeLeads.length} lead(s) downloaded.`);
   }
 
-  function handleDeleteConfirm() {
+  async function handleDeleteConfirm() {
     if (!leadToDelete) return;
-    const id: EntityId = leadToDelete.id;
-    setLeads((prev) =>
-      (Array.isArray(prev) ? prev : []).filter((item) => String(item.id) !== String(id))
-    );
-    if (leadToDelete.activityId) deleteActivity(leadToDelete.activityId);
-    addActivity("Lead deleted", `${leadToDelete.name} was removed.`, "lead");
-    toast.success("Lead deleted", leadToDelete.name);
-    setLeadToDelete(null);
+    try {
+      const response = await fetch(`/api/leads/${encodeURIComponent(String(leadToDelete.id))}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await apiError(response, "Could not delete this lead."));
+      if (leadToDelete.activityId) deleteActivity(leadToDelete.activityId);
+      addActivity("Lead deleted", `${leadToDelete.name} was removed.`, "lead");
+      toast.success("Lead deleted", leadToDelete.name);
+      setLeadToDelete(null);
+      await refreshLeads();
+    } catch (error) {
+      toast.error("Could not delete lead", error instanceof Error ? error.message : "Please try again.");
+    }
   }
 
   const filteredLeads = useMemo(() => {
@@ -278,6 +358,10 @@ export default function LeadsPage() {
         </div>
       }
     >
+      {loading ? (
+        <Card className="p-8 text-center text-sm text-[#66786E]">Loading leads…</Card>
+      ) : (
+      <>
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard title="Total leads" value={safeLeads.length} note="Saved contacts" icon={Users} />
         <StatCard
@@ -477,6 +561,9 @@ export default function LeadsPage() {
         )}
       </Card>
 
+      </>
+      )}
+
       <Modal
         open={showForm}
         onClose={() => setShowForm(false)}
@@ -573,8 +660,8 @@ export default function LeadsPage() {
             <Button variant="secondary" onClick={() => setShowForm(false)}>
               Cancel
             </Button>
-            <Button type="submit">
-              {editingLead ? "Save changes" : "Save lead"}
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : editingLead ? "Save changes" : "Save lead"}
             </Button>
           </div>
         </form>
