@@ -14,6 +14,10 @@ type GoogleSendResponse = {
   id?: string;
 };
 
+type GoogleApiErrorResponse = {
+  error?: string | { code?: number; message?: string; status?: string };
+};
+
 export type GmailTestSendResult =
   | { ok: true; messageId: string }
   | {
@@ -74,6 +78,7 @@ async function getValidAccessToken(
 
     const refreshed = (await response.json()) as GoogleRefreshResponse;
     if (!response.ok || !refreshed.access_token) {
+      console.error("ColdMail Gmail token refresh failed", { status: response.status });
       return { error: "TOKEN_REFRESH_FAILED" };
     }
 
@@ -96,9 +101,17 @@ async function getValidAccessToken(
       .eq("account_id", accountId)
       .eq("user_id", userId);
 
-    if (error) return { error: "TOKEN_STORAGE_FAILED" };
+    if (error) {
+      console.error("ColdMail could not store refreshed Gmail authorization", {
+        code: error.code,
+      });
+      return { error: "TOKEN_STORAGE_FAILED" };
+    }
     return { accessToken: refreshed.access_token };
-  } catch {
+  } catch (error) {
+    console.error("ColdMail Gmail token refresh request failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
     return { error: "TOKEN_REFRESH_FAILED" };
   }
 }
@@ -191,11 +204,29 @@ export async function sendGmailSelfTest(
       }
     );
 
-    if (!response.ok) return { ok: false, code: "SEND_FAILED" };
+    if (!response.ok) {
+      const providerError = (await response.json().catch(() => ({}))) as GoogleApiErrorResponse;
+      const details =
+        typeof providerError.error === "string"
+          ? providerError.error
+          : providerError.error?.status || providerError.error?.message || "UnknownGoogleError";
+      console.error("ColdMail Gmail self-test send rejected", {
+        status: response.status,
+        providerError: details,
+      });
+      return { ok: false, code: "SEND_FAILED" };
+    }
+
     const result = (await response.json()) as GoogleSendResponse;
-    if (!result.id) return { ok: false, code: "SEND_FAILED" };
+    if (!result.id) {
+      console.error("ColdMail Gmail self-test returned no message ID");
+      return { ok: false, code: "SEND_FAILED" };
+    }
     return { ok: true, messageId: result.id };
-  } catch {
+  } catch (error) {
+    console.error("ColdMail Gmail self-test request failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
     return { ok: false, code: "SEND_FAILED" };
   }
 }
