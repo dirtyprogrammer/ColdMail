@@ -1,10 +1,8 @@
-
 "use client";
 
 import { useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
   Search,
   BookOpen,
   Users,
@@ -15,91 +13,85 @@ import {
   MessageCircle,
   Send,
   CircleHelp,
+  ArrowRight,
 } from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { useToast } from "@/components/ui/Toast";
+import { STORAGE_KEYS, readStorage, writeStorage } from "@/lib/storage";
+import { createId, isValidEmail } from "@/lib/utils";
+import type { SupportRequest } from "@/lib/types";
 
-const faqs = [
+const FAQS = [
   {
     question: "How do I add a new lead?",
     answer:
-      "Open the Leads section, click Add Lead, enter the prospect's name, email and company, then save. Your lead will appear in your lead list.",
+      "Open Leads, click Add lead, enter the prospect's name, email, and company, then save.",
   },
   {
     question: "How does the AI Email Writer work?",
     answer:
-      "Open AI Email Writer, provide the recipient and company details, describe your product and purpose, select a tone and generate email drafts. You can edit and save your preferred draft.",
+      "Provide recipient and company details, describe your offer and context, choose tone and length, and generate 3 draft variations to edit and save.",
   },
   {
     question: "How do I create an email campaign?",
     answer:
-      "Open Campaigns and select Add Campaign. Enter a campaign name and description, then save it. You can open a campaign to view its details.",
+      "Open Campaigns and click Create campaign. Give it a name and description, then manage its status and workspace from the details page.",
   },
   {
     question: "What are email sequences?",
     answer:
-      "Sequences let you organize multiple email steps, such as an introduction and follow-up messages. You can edit the subject, content and planned delay for each step.",
-  },
-  {
-    question: "Can I reuse saved email templates?",
-    answer:
-      "Yes. Open Email Templates to create, edit, search and copy reusable email templates.",
-  },
-  {
-    question: "Where can I view workspace analytics?",
-    answer:
-      "Open Analytics from the dashboard to see lead counts, campaign status, sequence status and other workspace summaries.",
+      "Sequences let you organize multiple email steps, configure delays between follow-ups, and reorder messages.",
   },
   {
     question: "Where is my data stored?",
     answer:
-      "The current version stores workspace data in your browser's localStorage. It is not yet synchronized across devices or users.",
+      "During early development, data is stored in your browser's localStorage. Supabase PostgreSQL sync and authentication are planned next.",
   },
   {
     question: "Does ColdMail automatically send emails?",
     answer:
-      "Not yet. The current version helps you prepare and organize outreach. Actual email sending and automated follow-ups require future email-provider and backend integrations.",
+      "Not yet. Automated sending remains disabled until official OAuth email accounts and safety controls are configured.",
   },
 ];
 
-const guides = [
+const GUIDES = [
   {
     title: "Manage Your Leads",
-    description: "Learn how to add, search and organize prospects.",
+    description: "Add, edit, search, and organize prospects.",
     icon: Users,
     href: "/leads",
-    label: "Open Leads",
   },
   {
-    title: "Write Emails",
-    description: "Create, edit and save outreach email drafts.",
+    title: "Write with AI",
+    description: "Create, edit, and save outreach email drafts.",
     icon: Mail,
     href: "/writer",
-    label: "Open Email Writer",
   },
   {
     title: "Create Campaigns",
     description: "Organize your outreach campaigns.",
     icon: Megaphone,
     href: "/campaigns",
-    label: "Open Campaigns",
   },
   {
     title: "Build Sequences",
-    description: "Organize introduction and follow-up emails.",
+    description: "Plan multi-step introduction and follow-up emails.",
     icon: CalendarClock,
     href: "/sequences",
-    label: "Open Sequences",
   },
 ];
 
 export default function SupportPage() {
+  const toast = useToast();
   const [search, setSearch] = useState("");
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
-  const [submitted, setSubmitted] = useState(false);
 
-  const filteredFaqs = faqs.filter(
+  const filteredFaqs = FAQS.filter(
     (faq) =>
       faq.question.toLowerCase().includes(search.toLowerCase()) ||
       faq.answer.toLowerCase().includes(search.toLowerCase())
@@ -107,112 +99,78 @@ export default function SupportPage() {
 
   function submitSupportRequest(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!name.trim() || !isValidEmail(email) || !message.trim()) {
+      toast.error("Invalid input", "Please complete all fields with a valid email.");
+      return;
+    }
 
-    if (!name.trim() || !email.trim() || !message.trim()) return;
-
-    const requests = JSON.parse(
-      localStorage.getItem("coldmail-support-requests") || "[]"
-    );
-
-    requests.unshift({
-      id: Date.now(),
+    const existing = readStorage<SupportRequest[]>(STORAGE_KEYS.supportRequests, []);
+    const request: SupportRequest = {
+      id: createId(),
       name: name.trim(),
       email: email.trim(),
       message: message.trim(),
       createdAt: new Date().toISOString(),
       status: "Pending",
-    });
+    };
 
-    localStorage.setItem(
-      "coldmail-support-requests",
-      JSON.stringify(requests)
-    );
-
+    writeStorage(STORAGE_KEYS.supportRequests, [request, ...(Array.isArray(existing) ? existing : [])]);
     setName("");
     setEmail("");
     setMessage("");
-    setSubmitted(true);
+    toast.success("Request saved locally", "Backend ticket sync arrives with database integration.");
   }
 
   return (
-    <main className="min-h-screen bg-[#07130f] text-white px-5 py-8 md:px-10">
-      <div className="max-w-6xl mx-auto">
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center gap-2 text-sm text-gray-400 hover:text-white mb-8"
-        >
-          <ArrowLeft size={17} />
-          Back to Dashboard
-        </Link>
-
-        {/* Header */}
-
-        <div className="mb-10">
-          <div className="flex items-center gap-2 text-emerald-400 text-sm mb-3">
-            <CircleHelp size={18} />
-            ColdMail Help Center
-          </div>
-
-          <h1 className="text-3xl md:text-4xl font-bold">
-            How can we help you?
-          </h1>
-
-          <p className="text-gray-400 mt-3 max-w-2xl">
-            Find answers, learn how to use ColdMail and get help with your
-            workspace.
-          </p>
-        </div>
-
-        {/* Search */}
-
-        <div className="relative mb-10">
+    <AppShell
+      title="Help & Support"
+      breadcrumb="Workspace / Support"
+      description="Find answers, learn how to use ColdMail, and reach out for help."
+    >
+      <div className="max-w-5xl space-y-8">
+        <div className="relative">
           <Search
-            size={20}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
+            size={18}
+            className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
           />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search for help..."
-            className="w-full bg-[#10221a] border border-[#294333] rounded-2xl pl-12 pr-4 py-4 text-white outline-none focus:border-emerald-400"
+            placeholder="Search help articles & FAQs..."
+            className="w-full rounded-xl border border-[#DCE5DE] bg-white py-3.5 pl-11 pr-4 text-sm outline-none focus:border-[#62B98B]"
           />
         </div>
 
-        {/* Getting Started */}
-
-        <section className="mb-12">
-          <div className="flex items-center gap-3 mb-5">
-            <BookOpen className="text-emerald-400" size={21} />
-            <h2 className="text-xl font-semibold">Getting Started</h2>
+        <section>
+          <div className="mb-4 flex items-center gap-2">
+            <BookOpen size={18} className="text-[#32724C]" />
+            <h2 className="text-base font-bold text-[#14241E]">
+              Getting Started
+            </h2>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            {guides.map((guide) => {
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {GUIDES.map((guide) => {
               const Icon = guide.icon;
-
               return (
                 <Link
+                  key={guide.href}
                   href={guide.href}
-                  key={guide.title}
-                  className="bg-[#10221a] border border-[#203a2c] rounded-2xl p-5 hover:border-emerald-500/50 transition group"
+                  className="group rounded-2xl border border-[#E5ECE6] bg-white p-5 transition hover:border-[#8FC7A3] hover:shadow-sm"
                 >
-                  <div className="flex items-start justify-between">
-                    <div className="p-3 rounded-xl bg-emerald-500/10">
-                      <Icon size={22} className="text-emerald-400" />
+                  <div className="mb-4 flex items-center justify-between">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#EAF5ED] text-[#32724C]">
+                      <Icon size={19} />
                     </div>
-                    <span className="text-emerald-400 text-sm group-hover:translate-x-1 transition">
-                      →
-                    </span>
+                    <ArrowRight
+                      size={16}
+                      className="text-gray-400 transition group-hover:translate-x-0.5 group-hover:text-[#32724C]"
+                    />
                   </div>
-
-                  <h3 className="font-semibold mt-5">{guide.title}</h3>
-
-                  <p className="text-sm text-gray-400 mt-2">
+                  <h3 className="text-sm font-semibold text-[#14241E]">
+                    {guide.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-[#66786E]">
                     {guide.description}
-                  </p>
-
-                  <p className="text-sm text-emerald-400 mt-4">
-                    {guide.label}
                   </p>
                 </Link>
               );
@@ -220,137 +178,114 @@ export default function SupportPage() {
           </div>
         </section>
 
-        {/* FAQs */}
-
-        <section className="mb-12">
-          <div className="flex items-center gap-3 mb-5">
-            <CircleHelp className="text-emerald-400" size={21} />
-            <h2 className="text-xl font-semibold">
+        <section>
+          <div className="mb-4 flex items-center gap-2">
+            <CircleHelp size={18} className="text-[#32724C]" />
+            <h2 className="text-base font-bold text-[#14241E]">
               Frequently Asked Questions
             </h2>
           </div>
-
-          <div className="bg-[#10221a] border border-[#203a2c] rounded-2xl overflow-hidden">
+          <Card className="divide-y divide-[#EEF3EF] overflow-hidden">
             {filteredFaqs.length > 0 ? (
               filteredFaqs.map((faq) => {
-                const index = faqs.indexOf(faq);
+                const index = FAQS.indexOf(faq);
                 const isOpen = openFaq === index;
-
                 return (
-                  <div
-                    key={faq.question}
-                    className="border-b border-[#203a2c] last:border-0"
-                  >
+                  <div key={faq.question}>
                     <button
-                      onClick={() =>
-                        setOpenFaq(isOpen ? null : index)
-                      }
-                      className="w-full flex items-center justify-between gap-4 text-left p-5 hover:bg-[#142a20] transition"
+                      type="button"
+                      onClick={() => setOpenFaq(isOpen ? null : index)}
+                      className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-[#FAFCFA]"
                     >
-                      <span className="font-medium text-sm md:text-base">
+                      <span className="text-sm font-semibold text-[#14241E]">
                         {faq.question}
                       </span>
-
                       <ChevronDown
-                        size={19}
-                        className={`text-gray-400 shrink-0 transition ${
+                        size={17}
+                        className={`shrink-0 text-gray-400 transition ${
                           isOpen ? "rotate-180" : ""
                         }`}
                       />
                     </button>
-
                     {isOpen && (
-                      <div className="px-5 pb-5 text-sm text-gray-400 leading-7">
+                      <p className="px-5 pb-4 text-sm leading-relaxed text-[#66786E]">
                         {faq.answer}
-                      </div>
+                      </p>
                     )}
                   </div>
                 );
               })
             ) : (
-              <p className="p-6 text-gray-400 text-sm">
+              <p className="p-6 text-sm text-[#7D8E84]">
                 No matching questions found.
               </p>
             )}
-          </div>
+          </Card>
         </section>
 
-        {/* Contact Support */}
-
-        <section className="bg-[#10221a] border border-[#203a2c] rounded-2xl p-6 md:p-8">
-          <div className="flex items-center gap-3 mb-2">
-            <MessageCircle size={22} className="text-emerald-400" />
-            <h2 className="text-xl font-semibold">Contact Support</h2>
+        <Card className="p-6">
+          <div className="mb-1 flex items-center gap-2">
+            <MessageCircle size={19} className="text-[#32724C]" />
+            <h2 className="text-base font-bold text-[#14241E]">
+              Contact Support
+            </h2>
           </div>
-
-          <p className="text-sm text-gray-400 mb-7">
-            Submit a support request about your ColdMail workspace.
+          <p className="mb-5 text-xs text-[#7D8E84]">
+            Submit a support request about your ColdMail workspace (stored
+            locally until backend sync is enabled).
           </p>
 
-          {submitted && (
-            <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-xl p-4 text-sm mb-6">
-              Your support request has been saved locally.
-            </div>
-          )}
-
-          <form onSubmit={submitSupportRequest} className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <form onSubmit={submitSupportRequest} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-sm text-gray-300 mb-2">
-                  Your Name
+                <label className="mb-1.5 block text-sm font-medium">
+                  Your name *
                 </label>
                 <input
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Enter your name"
-                  className="w-full bg-[#0b1a13] border border-[#294333] rounded-xl px-4 py-3 outline-none focus:border-emerald-400"
+                  className="w-full rounded-lg border border-[#DCE5DE] px-3.5 py-2.5 text-sm outline-none focus:border-[#62B98B]"
                 />
               </div>
-
               <div>
-                <label className="block text-sm text-gray-300 mb-2">
-                  Email Address
+                <label className="mb-1.5 block text-sm font-medium">
+                  Email address *
                 </label>
                 <input
                   required
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email"
-                  className="w-full bg-[#0b1a13] border border-[#294333] rounded-xl px-4 py-3 outline-none focus:border-emerald-400"
+                  placeholder="you@company.com"
+                  className="w-full rounded-lg border border-[#DCE5DE] px-3.5 py-2.5 text-sm outline-none focus:border-[#62B98B]"
                 />
               </div>
             </div>
-
             <div>
-              <label className="block text-sm text-gray-300 mb-2">
-                How can we help?
+              <label className="mb-1.5 block text-sm font-medium">
+                How can we help? *
               </label>
               <textarea
                 required
-                rows={5}
+                rows={4}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Describe the issue or question..."
-                className="w-full bg-[#0b1a13] border border-[#294333] rounded-xl px-4 py-3 outline-none focus:border-emerald-400 resize-none"
+                placeholder="Describe your issue or question..."
+                className="w-full resize-none rounded-lg border border-[#DCE5DE] px-3.5 py-2.5 text-sm outline-none focus:border-[#62B98B]"
               />
             </div>
-
-            <button
-              type="submit"
-              className="flex items-center gap-2 bg-emerald-400 hover:bg-emerald-300 text-[#07130f] font-semibold px-6 py-3 rounded-xl transition"
-            >
-              <Send size={17} />
-              Submit Request
-            </button>
+            <Button type="submit">
+              <Send size={15} /> Submit Request
+            </Button>
           </form>
-        </section>
+        </Card>
 
-        <p className="text-center text-xs text-gray-500 mt-10">
-          ColdMail Help Center · We're here to help you.
+        <p className="text-center text-xs text-[#8B9C92]">
+          ColdMail Help Center · We&apos;re here to help you.
         </p>
       </div>
-    </main>
+    </AppShell>
   );
 }

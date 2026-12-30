@@ -1,82 +1,71 @@
+import type { Activity, ActivityType, EntityId } from "@/lib/types";
+import { STORAGE_KEYS, notifyStorageChange, readStorage, writeStorage } from "@/lib/storage";
+import { createId } from "@/lib/utils";
 
-export type Activity = {
-  id: number;
-  title: string;
-  description: string;
-  type: "lead" | "campaign" | "draft";
-  createdAt: string;
-};
+export type { Activity, ActivityType };
 
-const ACTIVITY_KEY = "coldmail-activity";
+const MAX_LOCAL_ACTIVITIES = 200;
 
 export function addActivity(
   title: string,
   description: string,
-  type: Activity["type"]
-): number {
-  if (typeof window === "undefined") return 0;
+  type: ActivityType
+): EntityId {
+  if (typeof window === "undefined") return "";
 
   try {
-    const activities: Activity[] = JSON.parse(
-      localStorage.getItem(ACTIVITY_KEY) || "[]"
-    );
+    const activities = getActivities();
 
     const newActivity: Activity = {
-      id: Date.now(),
+      id: createId(),
       title,
       description,
       type,
       createdAt: new Date().toISOString(),
     };
 
-    localStorage.setItem(
-      ACTIVITY_KEY,
-      JSON.stringify([newActivity, ...activities].slice(0, 20))
+    writeStorage(
+      STORAGE_KEYS.activity,
+      [newActivity, ...activities].slice(0, MAX_LOCAL_ACTIVITIES)
     );
 
     window.dispatchEvent(new Event("coldmail-activity-updated"));
-
     return newActivity.id;
   } catch (error) {
     console.error("Could not save activity:", error);
-    return 0;
+    return "";
   }
 }
 
 export function getActivities(): Activity[] {
-  if (typeof window === "undefined") return [];
-
-  try {
-    return JSON.parse(localStorage.getItem(ACTIVITY_KEY) || "[]");
-  } catch {
-    return [];
-  }
+  const data = readStorage<Activity[]>(STORAGE_KEYS.activity, []);
+  return Array.isArray(data) ? data : [];
 }
 
-export function clearActivities() {
+export function clearActivities(): void {
   if (typeof window === "undefined") return;
-
-  localStorage.removeItem(ACTIVITY_KEY);
-
+  writeStorage(STORAGE_KEYS.activity, []);
+  writeStorage(STORAGE_KEYS.readNotifications, []);
   window.dispatchEvent(new Event("coldmail-activity-updated"));
+  notifyStorageChange(STORAGE_KEYS.activity);
 }
 
-export function deleteActivity(id: number) {
+export function deleteActivity(id: EntityId): void {
   if (typeof window === "undefined") return;
 
   try {
-    const activities: Activity[] = JSON.parse(
-      localStorage.getItem(ACTIVITY_KEY) || "[]"
+    const updated = getActivities().filter(
+      (activity) => String(activity.id) !== String(id)
     );
+    writeStorage(STORAGE_KEYS.activity, updated);
 
-    const updatedActivities = activities.filter(
-      (activity) => activity.id !== id
-    );
-
-    localStorage.setItem(
-      ACTIVITY_KEY,
-      JSON.stringify(updatedActivities)
-    );
+    const readIds = readStorage<EntityId[]>(STORAGE_KEYS.readNotifications, []);
+    if (Array.isArray(readIds)) {
+      writeStorage(
+        STORAGE_KEYS.readNotifications,
+        readIds.filter((readId) => String(readId) !== String(id))
+      );
+    }
 
     window.dispatchEvent(new Event("coldmail-activity-updated"));
   } catch (error) {
@@ -84,39 +73,19 @@ export function deleteActivity(id: number) {
   }
 }
 
-export function cleanupOldLeadActivities() {
-  if (typeof window === "undefined") return;
+export function getReadNotificationIds(): EntityId[] {
+  const data = readStorage<EntityId[]>(STORAGE_KEYS.readNotifications, []);
+  return Array.isArray(data) ? data : [];
+}
 
-  try {
-    const activities: Activity[] = JSON.parse(
-      localStorage.getItem(ACTIVITY_KEY) || "[]"
-    );
+export function markNotificationRead(id: EntityId): void {
+  const current = getReadNotificationIds();
+  const strId = String(id);
+  if (current.some((item) => String(item) === strId)) return;
+  writeStorage(STORAGE_KEYS.readNotifications, [...current, id]);
+}
 
-    const updatedActivities = activities.filter(
-      (activity) => activity.type !== "lead"
-    );
-
-    localStorage.setItem(
-      ACTIVITY_KEY,
-      JSON.stringify(updatedActivities)
-    );
-
-    // Remove read-status IDs belonging to deleted activities
-    const readIds: number[] = JSON.parse(
-      localStorage.getItem("coldmail-read-notifications") || "[]"
-    );
-
-    const remainingIds = new Set(
-      updatedActivities.map((activity) => activity.id)
-    );
-
-    localStorage.setItem(
-      "coldmail-read-notifications",
-      JSON.stringify(readIds.filter((id) => remainingIds.has(id)))
-    );
-
-    window.dispatchEvent(new Event("coldmail-activity-updated"));
-  } catch (error) {
-    console.error("Could not clean old lead activities:", error);
-  }
+export function markAllNotificationsRead(): void {
+  const allIds = getActivities().map((activity) => activity.id);
+  writeStorage(STORAGE_KEYS.readNotifications, allIds);
 }

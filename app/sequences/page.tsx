@@ -1,360 +1,288 @@
-
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
   Plus,
   Search,
   Trash2,
-  X,
   Mail,
   Clock,
   Layers,
+  ArrowUpRight,
 } from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { Card, StatCard } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Badge, getStatusBadgeVariant } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { useToast } from "@/components/ui/Toast";
+import { STORAGE_KEYS, useLocalStorageValue } from "@/lib/storage";
+import { addActivity } from "@/app/lib/activity";
+import { createId, formatDate } from "@/lib/utils";
+import type { EmailSequence } from "@/lib/types";
 
-type Sequence = {
-  id: number;
-  name: string;
-  description: string;
-  status: "Draft" | "Active" | "Paused";
-  steps: number;
-  createdAt: string;
-  emailSteps?: {
-    id: number;
-    subject: string;
-    content: string;
-    delay: number;
-  }[];
-};
-
-const STORAGE_KEY = "coldmail-sequences";
-const UPDATE_EVENT = "coldmail-sequences-updated";
+const EMPTY_SEQUENCES: EmailSequence[] = [];
 
 export default function SequencesPage() {
-  const [sequences, setSequences] = useState<Sequence[]>([]);
+  const toast = useToast();
+  const [sequences, setSequences] = useLocalStorageValue<EmailSequence[]>(
+    STORAGE_KEYS.sequences,
+    EMPTY_SEQUENCES
+  );
+  const safeSequences = Array.isArray(sequences) ? sequences : EMPTY_SEQUENCES;
+
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [sequenceToDelete, setSequenceToDelete] = useState<EmailSequence | null>(
+    null
+  );
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
 
-  const loadSequences = useCallback(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      const parsed: Sequence[] = saved ? JSON.parse(saved) : [];
-
-      setSequences(
-        parsed.map((sequence) => ({
-          ...sequence,
-          status:
-            String(sequence.status).toLowerCase() === "active"
-              ? "Active"
-              : String(sequence.status).toLowerCase() === "paused"
-              ? "Paused"
-              : "Draft",
-        }))
-      );
-    } catch (error) {
-      console.error("Could not load sequences:", error);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadSequences();
-
-    window.addEventListener(UPDATE_EVENT, loadSequences);
-    window.addEventListener("focus", loadSequences);
-    window.addEventListener("pageshow", loadSequences);
-
-    return () => {
-      window.removeEventListener(UPDATE_EVENT, loadSequences);
-      window.removeEventListener("focus", loadSequences);
-      window.removeEventListener("pageshow", loadSequences);
-    };
-  }, [loadSequences]);
-
-  function saveSequences(updated: Sequence[]) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    setSequences(updated);
-    window.dispatchEvent(new Event(UPDATE_EVENT));
-  }
-
-  function addSequence(e: React.FormEvent<HTMLFormElement>) {
+  function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      toast.error("Name required", "Please enter a sequence name.");
+      return;
+    }
 
-    const newSequence: Sequence = {
-      id: Date.now(),
-      name,
-      description,
+    const now = new Date().toISOString();
+    const newSequence: EmailSequence = {
+      id: createId(),
+      name: trimmedName,
+      description: description.trim(),
       status: "Draft",
       steps: 1,
-      createdAt: new Date().toLocaleDateString(),
+      emailSteps: [
+        {
+          id: createId(),
+          subject: "Introduction",
+          content: "",
+          delay: 0,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
     };
 
-    saveSequences([...sequences, newSequence]);
+    setSequences((prev) => [newSequence, ...(Array.isArray(prev) ? prev : [])]);
+    addActivity(
+      "New sequence created",
+      `${newSequence.name} was added to your sequences.`,
+      "sequence"
+    );
+    toast.success("Sequence created", newSequence.name);
 
     setName("");
     setDescription("");
     setShowForm(false);
   }
 
-  function deleteSequence(id: number) {
-    const sequence = sequences.find((item) => item.id === id);
-
-    if (!sequence) return;
-
-    if (
-      !window.confirm(
-        `Are you sure you want to delete "${sequence.name}"?`
+  function handleDeleteConfirm() {
+    if (!sequenceToDelete) return;
+    setSequences((prev) =>
+      (Array.isArray(prev) ? prev : []).filter(
+        (item) => String(item.id) !== String(sequenceToDelete.id)
       )
-    ) {
-      return;
-    }
-
-    saveSequences(
-      sequences.filter((item) => item.id !== id)
     );
+    addActivity(
+      "Sequence deleted",
+      `${sequenceToDelete.name} was removed.`,
+      "sequence"
+    );
+    toast.success("Sequence deleted", sequenceToDelete.name);
+    setSequenceToDelete(null);
   }
 
-  const filteredSequences = sequences.filter((sequence) =>
+  const filteredSequences = safeSequences.filter((sequence) =>
     `${sequence.name} ${sequence.description}`
       .toLowerCase()
       .includes(search.toLowerCase())
   );
 
-  const activeCount = sequences.filter(
-    (sequence) => sequence.status === "Active"
+  const activeCount = safeSequences.filter(
+    (s) => s.status.toLowerCase() === "active"
   ).length;
-
-  const draftCount = sequences.filter(
-    (sequence) => sequence.status === "Draft"
+  const draftCount = safeSequences.filter(
+    (s) => s.status.toLowerCase() === "draft"
   ).length;
 
   return (
-    <div className="min-h-screen bg-[#F5F7F5] text-[#193629]">
-      <header className="bg-white border-b border-gray-100 px-6 py-5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/dashboard"
-            className="p-2 rounded-lg hover:bg-gray-100"
-            title="Back to dashboard"
-          >
-            <ArrowLeft size={19} />
-          </Link>
+    <AppShell
+      title="Email Sequences"
+      breadcrumb="Workspace / Sequences"
+      description="Build and organize multi-step follow-up email sequences."
+      actions={
+        <Button onClick={() => setShowForm(true)}>
+          <Plus size={16} />
+          Create sequence
+        </Button>
+      }
+    >
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard
+          title="Total sequences"
+          value={safeSequences.length}
+          icon={Layers}
+        />
+        <StatCard
+          title="Active sequences"
+          value={activeCount}
+          icon={Mail}
+        />
+        <StatCard
+          title="Draft sequences"
+          value={draftCount}
+          icon={Clock}
+        />
+      </div>
 
+      <Card className="overflow-hidden">
+        <div className="flex flex-col justify-between gap-4 border-b border-[#EEF3EF] p-5 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-xl font-bold">Email Sequences</h1>
-            <p className="text-xs text-gray-500 mt-1">
-              Build and organize your follow-up email sequences.
+            <h2 className="font-bold text-[#14241E]">All sequences</h2>
+            <p className="mt-0.5 text-xs text-[#7D8E84]">
+              Manage your email follow-up workflows.
             </p>
           </div>
-        </div>
-
-        <button
-          onClick={() => setShowForm(true)}
-          className="bg-[#173D30] hover:bg-[#245B3D] text-white px-4 py-2.5 rounded-lg text-sm font-semibold flex items-center gap-2"
-        >
-          <Plus size={17} />
-          Create sequence
-        </button>
-      </header>
-
-      <main className="max-w-6xl mx-auto p-6 md:p-9">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mb-7">
-          <div className="bg-white border border-[#E8EEE9] rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Total sequences</p>
-              <Layers size={20} className="text-[#32724C]" />
-            </div>
-            <h2 className="text-2xl font-bold mt-3">
-              {sequences.length}
-            </h2>
-          </div>
-
-          <div className="bg-white border border-[#E8EEE9] rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Active sequences</p>
-              <Mail size={20} className="text-[#32724C]" />
-            </div>
-            <h2 className="text-2xl font-bold mt-3">
-              {activeCount}
-            </h2>
-          </div>
-
-          <div className="bg-white border border-[#E8EEE9] rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Draft sequences</p>
-              <Clock size={20} className="text-[#32724C]" />
-            </div>
-            <h2 className="text-2xl font-bold mt-3">
-              {draftCount}
-            </h2>
+          <div className="relative">
+            <Search
+              size={15}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+            />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search sequences..."
+              className="w-full rounded-lg border border-[#DCE5DE] py-2 pl-9 pr-3 text-sm outline-none focus:border-[#62B98B] sm:w-64"
+            />
           </div>
         </div>
 
-        <section className="bg-white border border-[#E8EEE9] rounded-xl overflow-hidden">
-          <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row gap-4 justify-between sm:items-center">
-            <div>
-              <h2 className="font-bold">All sequences</h2>
-              <p className="text-xs text-gray-400 mt-1">
-                Manage your email follow-up workflows.
-              </p>
-            </div>
-
-            <div className="relative">
-              <Search
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-              />
-
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search sequences..."
-                className="w-full sm:w-64 border border-gray-200 rounded-lg pl-10 pr-3 py-2 text-sm outline-none focus:border-[#75C795]"
-              />
-            </div>
-          </div>
-
-          {filteredSequences.length === 0 ? (
-            <div className="py-16 text-center">
-              <div className="w-14 h-14 mx-auto rounded-full bg-[#EAF5ED] text-[#32724C] flex items-center justify-center mb-4">
-                <Mail size={24} />
-              </div>
-
-              <h3 className="font-semibold text-sm">
-                {search ? "No sequences found" : "No sequences yet"}
-              </h3>
-
-              <p className="text-xs text-gray-400 mt-2">
-                {search
-                  ? "Try another search term."
-                  : "Create your first email sequence to get started."}
-              </p>
-
-              {!search && (
-                <button
-                  onClick={() => setShowForm(true)}
-                  className="mt-5 text-sm text-[#32724C] font-semibold"
-                >
-                  + Create your first sequence
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="divide-y divide-gray-100">
-              {filteredSequences.map((sequence) => (
-                <div
-                  key={sequence.id}
-                  className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#FAFCFA] transition"
-                >
-                  <div className="flex items-start gap-4">
-                    <div className="w-11 h-11 rounded-xl bg-[#EAF5ED] text-[#32724C] flex items-center justify-center shrink-0">
-                      <Mail size={20} />
-                    </div>
-
-                    <div>
-                      <Link
-                        href={`/sequences/${sequence.id}`}
-                        className="font-semibold text-sm hover:text-[#32724C]"
-                      >
-                        {sequence.name}
-                      </Link>
-
-                      <p className="text-xs text-gray-500 mt-1">
-                        {sequence.description || "No description"}
-                      </p>
-
-                      <div className="flex items-center gap-3 mt-3 text-xs text-gray-400">
-                        <span>
-                          {sequence.steps} email step(s)
-                        </span>
-                        <span>Created {sequence.createdAt}</span>
-                      </div>
-                    </div>
+        {filteredSequences.length === 0 ? (
+          <EmptyState
+            icon={Mail}
+            title={search ? "No sequences found" : "No sequences yet"}
+            description={
+              search
+                ? "Try another search term."
+                : "Create your first email sequence to plan follow-ups."
+            }
+            action={
+              !search && (
+                <Button size="sm" onClick={() => setShowForm(true)}>
+                  <Plus size={15} /> Create sequence
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="divide-y divide-[#EEF3EF]">
+            {filteredSequences.map((sequence) => (
+              <div
+                key={String(sequence.id)}
+                className="flex flex-col justify-between gap-4 p-5 transition hover:bg-[#FAFCFA] sm:flex-row sm:items-center"
+              >
+                <div className="flex min-w-0 items-start gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAF5ED] text-[#32724C]">
+                    <Mail size={19} />
                   </div>
-
-                  <div className="flex items-center gap-3 sm:justify-end">
-                    <span className="text-xs font-semibold px-3 py-1.5 rounded-full bg-gray-100 text-gray-600">
-                      {sequence.status}
-                    </span>
-
-                    <button
-                      onClick={() => deleteSequence(sequence.id)}
-                      className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg"
-                      title="Delete sequence"
+                  <div className="min-w-0">
+                    <Link
+                      href={`/sequences/${encodeURIComponent(String(sequence.id))}`}
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#14241E] transition hover:text-[#245B3D]"
                     >
-                      <Trash2 size={17} />
-                    </button>
+                      <span className="truncate">{sequence.name}</span>
+                      <ArrowUpRight size={14} className="shrink-0 text-gray-400" />
+                    </Link>
+                    <p className="mt-1 text-xs text-[#66786E]">
+                      {sequence.description || "No description"}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#8B9C92]">
+                      <span>
+                        {sequence.emailSteps?.length ?? sequence.steps} email step(s)
+                      </span>
+                      <span>Created {formatDate(sequence.createdAt)}</span>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </main>
 
-      {showForm && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl p-6 shadow-xl">
-            <div className="flex justify-between items-center mb-6">
-              <div>
-                <h2 className="text-lg font-bold">Create sequence</h2>
-                <p className="text-xs text-gray-500 mt-1">
-                  Give your sequence a name and description.
-                </p>
+                <div className="flex items-center gap-3 sm:justify-end">
+                  <Badge variant={getStatusBadgeVariant(sequence.status)}>
+                    {sequence.status}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => setSequenceToDelete(sequence)}
+                    aria-label={`Delete ${sequence.name}`}
+                    className="rounded-lg p-2 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
               </div>
-
-              <button
-                onClick={() => setShowForm(false)}
-                className="text-gray-400 hover:text-gray-700"
-                title="Close form"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={addSequence} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium mb-2">
-                  Sequence name
-                </label>
-
-                <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. New customer outreach"
-                  className="w-full border border-gray-200 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#75C795]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-2">
-                  Description
-                </label>
-
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Describe the purpose of this sequence..."
-                  rows={3}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#75C795] resize-none"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-[#173D30] hover:bg-[#245B3D] text-white py-3 rounded-lg text-sm font-semibold"
-              >
-                Create sequence
-              </button>
-            </form>
+            ))}
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </Card>
+
+      <Modal
+        open={showForm}
+        onClose={() => setShowForm(false)}
+        title="Create sequence"
+        description="Give your sequence a name and description."
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">
+              Sequence name *
+            </label>
+            <input
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. New customer outreach"
+              className="w-full rounded-lg border border-[#DCE5DE] px-3 py-2.5 text-sm outline-none focus:border-[#62B98B]"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">
+              Description
+            </label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Describe the purpose of this sequence..."
+              rows={3}
+              className="w-full resize-none rounded-lg border border-[#DCE5DE] px-3 py-2.5 text-sm outline-none focus:border-[#62B98B]"
+            />
+          </div>
+          <div className="flex justify-end gap-2.5 pt-2">
+            <Button variant="secondary" onClick={() => setShowForm(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Create sequence</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(sequenceToDelete)}
+        onClose={() => setSequenceToDelete(null)}
+        onConfirm={handleDeleteConfirm}
+        title="Delete sequence?"
+        description={
+          sequenceToDelete
+            ? `Are you sure you want to delete "${sequenceToDelete.name}"?`
+            : ""
+        }
+        confirmLabel="Delete sequence"
+      />
+    </AppShell>
   );
 }

@@ -79,8 +79,8 @@ export default function Home() {
         </div>
 
         <div className="nav-actions">
-          <a href="#login" className="login-link">Log in</a>
-          <a href="/dashboard" className="nav-cta">
+          <a href="/login" className="login-link">Log in</a>
+          <a href="/signup" className="nav-cta">
             Get started <ArrowUpRight size={16} />
           </a>
         </div>
@@ -153,7 +153,7 @@ export default function Home() {
                   <div>
                     <span className="preview-muted">WORKSPACE / OVERVIEW</span>
                     <h3>Welcome back!</h3>
-                    <p>Here's what's happening with your outreach.</p>
+                    <p>Here&apos;s what&apos;s happening with your outreach.</p>
                   </div>
                   <span className="preview-date">Last 30 days⌄</span>
                 </div>
@@ -265,7 +265,7 @@ export default function Home() {
         <div className="section-heading">
           <span className="eyebrow">SIMPLE PRICING</span>
           <h2>Start small. Grow smarter.</h2>
-          <p>We'll start with a free development and testing experience.</p>
+          <p>We&apos;ll start with a free development and testing experience.</p>
         </div>
         <div className="price-card">
           <span className="eyebrow">STARTER</span>
@@ -309,7 +309,7 @@ export default function Home() {
           </details>
           <details>
             <summary>Can I use ColdMail for free? <ChevronDown size={18} /></summary>
-            <p>We'll begin with a free development experience. Any external provider may have separate usage limits or charges.</p>
+            <p>We&apos;ll begin with a free development experience. Any external provider may have separate usage limits or charges.</p>
           </details>
         </div>
       </section>

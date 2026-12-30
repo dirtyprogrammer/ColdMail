@@ -1,292 +1,301 @@
-
 "use client";
-import { addActivity } from "../lib/activity";
-import { useEffect, useState } from "react";
+
+import { useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
   Plus,
   Search,
   Megaphone,
   Trash2,
-  X,
-  Users,
   Mail,
+  Users,
   Calendar,
+  ArrowUpRight,
 } from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { Card, StatCard } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Badge, getStatusBadgeVariant } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { useToast } from "@/components/ui/Toast";
+import { STORAGE_KEYS, useLocalStorageValue } from "@/lib/storage";
+import { addActivity } from "@/app/lib/activity";
+import { createId, formatDate } from "@/lib/utils";
+import type { Campaign } from "@/lib/types";
 
-type Campaign = {
-  id: number;
-  name: string;
-  description: string;
-  status: "Draft" | "Active" | "Completed";
-  createdAt: string;
-};
+const EMPTY_CAMPAIGNS: Campaign[] = [];
 
 export default function CampaignsPage() {
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const toast = useToast();
+  const [campaigns, setCampaigns] = useLocalStorageValue<Campaign[]>(
+    STORAGE_KEYS.campaigns,
+    EMPTY_CAMPAIGNS
+  );
+  const safeCampaigns = Array.isArray(campaigns) ? campaigns : EMPTY_CAMPAIGNS;
+
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [showModal, setShowModal] = useState(false);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
 
-  useEffect(() => {
-    const stored = localStorage.getItem("coldmail-campaigns");
-
-    if (stored) {
-      try {
-        setCampaigns(JSON.parse(stored));
-      } catch {
-        setCampaigns([]);
-      }
+  function handleCreate(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      toast.error("Name required", "Please enter a campaign name.");
+      return;
     }
 
-    setIsLoaded(true);
-  }, []);
+    const now = new Date().toISOString();
+    const newCampaign: Campaign = {
+      id: createId(),
+      name: trimmedName,
+      description: description.trim(),
+      status: "Draft",
+      leadIds: [],
+      createdAt: now,
+      updatedAt: now,
+    };
 
-  useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem("coldmail-campaigns", JSON.stringify(campaigns));
-    }
-  }, [campaigns, isLoaded]);
-
-  function addCampaign() {
-  if (!name.trim()) {
-    alert("Please enter a campaign name.");
-    return;
-  }
-
-  const newCampaign: Campaign = {
-    id: Date.now(),
-    name: name.trim(),
-    description: description.trim(),
-    status: "Draft",
-    createdAt: new Date().toLocaleDateString(),
-  };
-
-  setCampaigns((previous) => [newCampaign, ...previous]);
-
-  addActivity(
-    "New campaign created",
-    `${newCampaign.name} was added to your campaigns.`,
-    "campaign"
-  );
-
-  setName("");
-  setDescription("");
-  setShowModal(false);
-}
-
-  function deleteCampaign(id: number) {
-  const campaign = campaigns.find((item) => item.id === id);
-
-  if (!campaign) return;
-
-  if (window.confirm("Are you sure you want to delete this campaign?")) {
-    setCampaigns((previous) =>
-      previous.filter((item) => item.id !== id)
-    );
-
+    setCampaigns((prev) => [newCampaign, ...(Array.isArray(prev) ? prev : [])]);
     addActivity(
-      "Campaign deleted",
-      `${campaign.name} was removed from your campaigns.`,
+      "New campaign created",
+      `${newCampaign.name} was added to your campaigns.`,
       "campaign"
     );
-  }
-}
+    toast.success("Campaign created", newCampaign.name);
 
-const filteredCampaigns = campaigns.filter((campaign) =>
-  `${campaign.name} ${campaign.description}`
-    .toLowerCase()
-    .includes(search.toLowerCase())
-);
+    setName("");
+    setDescription("");
+    setShowModal(false);
+  }
+
+  function handleDeleteConfirm() {
+    if (!campaignToDelete) return;
+    setCampaigns((prev) =>
+      (Array.isArray(prev) ? prev : []).filter(
+        (item) => String(item.id) !== String(campaignToDelete.id)
+      )
+    );
+    addActivity(
+      "Campaign deleted",
+      `${campaignToDelete.name} was removed from your campaigns.`,
+      "campaign"
+    );
+    toast.success("Campaign deleted", campaignToDelete.name);
+    setCampaignToDelete(null);
+  }
+
+  const filteredCampaigns = safeCampaigns.filter((campaign) => {
+    const matchesStatus =
+      statusFilter === "all" ||
+      campaign.status.toLowerCase() === statusFilter.toLowerCase();
+    const matchesSearch = `${campaign.name} ${campaign.description}`
+      .toLowerCase()
+      .includes(search.toLowerCase());
+    return matchesStatus && matchesSearch;
+  });
 
   return (
-    <main className="min-h-screen bg-[#071A14] text-white p-6 md:p-10">
-      <div className="max-w-7xl mx-auto">
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center gap-2 text-sm text-[#9AB7A8] hover:text-white mb-8"
-        >
-          <ArrowLeft size={16} />
-          Back to Dashboard
-        </Link>
+    <AppShell
+      title="Campaigns"
+      breadcrumb="Workspace / Campaigns"
+      description="Organize and manage your email outreach campaigns."
+      actions={
+        <Button onClick={() => setShowModal(true)}>
+          <Plus size={16} />
+          Create campaign
+        </Button>
+      }
+    >
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard
+          title="Total campaigns"
+          value={safeCampaigns.length}
+          note="All workspace campaigns"
+          icon={Megaphone}
+        />
+        <StatCard
+          title="Active campaigns"
+          value={safeCampaigns.filter((c) => c.status === "Active").length}
+          note="Currently marked active"
+          icon={Mail}
+        />
+        <StatCard
+          title="Completed campaigns"
+          value={safeCampaigns.filter((c) => c.status === "Completed").length}
+          note="Finished outreach runs"
+          icon={Users}
+        />
+      </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+      <Card className="overflow-hidden">
+        <div className="flex flex-col justify-between gap-3 border-b border-[#EEF3EF] p-5 sm:flex-row sm:items-center">
           <div>
-            <p className="text-[#9AB7A8] text-sm mb-2">Outreach Management</p>
-            <h1 className="text-3xl font-bold">Campaigns</h1>
-            <p className="text-[#9AB7A8] mt-2">
-              Organize and manage your email outreach campaigns.
+            <h2 className="font-bold text-[#14241E]">All campaigns</h2>
+            <p className="mt-0.5 text-xs text-[#7D8E84]">
+              {filteredCampaigns.length} campaign{filteredCampaigns.length === 1 ? "" : "s"}
             </p>
           </div>
-
-          <button
-            onClick={() => setShowModal(true)}
-            className="flex items-center justify-center gap-2 bg-[#B8F28B] text-[#10271B] px-5 py-3 rounded-xl font-semibold hover:bg-[#A5E878] transition"
-          >
-            <Plus size={18} />
-            Create Campaign
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
-          <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-            <Megaphone className="text-[#B8F28B] mb-4" />
-            <p className="text-3xl font-bold">{campaigns.length}</p>
-            <p className="text-sm text-[#9AB7A8] mt-1">Total Campaigns</p>
-          </div>
-
-          <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-            <Mail className="text-[#B8F28B] mb-4" />
-            <p className="text-3xl font-bold">
-              {campaigns.filter((c) => c.status === "Active").length}
-            </p>
-            <p className="text-sm text-[#9AB7A8] mt-1">Active Campaigns</p>
-          </div>
-
-          <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-            <Users className="text-[#B8F28B] mb-4" />
-            <p className="text-3xl font-bold">
-              {campaigns.filter((c) => c.status === "Completed").length}
-            </p>
-            <p className="text-sm text-[#9AB7A8] mt-1">Completed Campaigns</p>
-          </div>
-        </div>
-
-        <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-          <div className="flex flex-col sm:flex-row justify-between gap-4 mb-6">
-            <h2 className="text-lg font-semibold">All Campaigns</h2>
-
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-lg border border-[#DCE5DE] bg-white px-3 py-2 text-sm outline-none focus:border-[#62B98B]"
+            >
+              <option value="all">All statuses</option>
+              <option value="Draft">Draft</option>
+              <option value="Scheduled">Scheduled</option>
+              <option value="Active">Active</option>
+              <option value="Paused">Paused</option>
+              <option value="Completed">Completed</option>
+            </select>
             <div className="relative">
               <Search
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9AB7A8]"
+                size={15}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
               />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search campaigns..."
-                className="w-full sm:w-72 bg-[#071A14] border border-[#31513F] rounded-lg pl-10 pr-4 py-2.5 text-sm outline-none focus:border-[#B8F28B]"
+                className="w-full rounded-lg border border-[#DCE5DE] py-2 pl-9 pr-3 text-sm outline-none focus:border-[#62B98B] sm:w-60"
               />
             </div>
           </div>
+        </div>
 
-          {filteredCampaigns.length === 0 ? (
-            <div className="text-center py-16">
-              <Megaphone
-                size={36}
-                className="mx-auto text-[#658675] mb-4"
-              />
-              <h3 className="font-semibold text-lg">
-                {search ? "No campaigns found" : "No campaigns yet"}
-              </h3>
-              <p className="text-sm text-[#9AB7A8] mt-2">
-                {search
-                  ? "Try a different search term."
-                  : "Create your first campaign to get started."}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredCampaigns.map((campaign) => (
-                <div
-                  key={campaign.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#0B2017] border border-[#234333] rounded-xl p-4"
-                >
-                  <div className="flex items-start gap-3">
-                    <div className="p-3 rounded-xl bg-[#193A29] text-[#B8F28B]">
-                      <Megaphone size={20} />
-                    </div>
-
-                    <div>
-                      <Link
-  href={`/campaigns/${campaign.id}`}
-  className="font-semibold hover:text-[#B8F28B] transition"
->
-  {campaign.name}
-</Link>
-                      <p className="text-sm text-[#9AB7A8] mt-1">
-                        {campaign.description || "No description provided"}
-                      </p>
-                      <p className="text-xs text-[#789687] mt-2 flex items-center gap-1">
-                        <Calendar size={13} />
-                        Created {campaign.createdAt}
-                      </p>
-                    </div>
+        {filteredCampaigns.length === 0 ? (
+          <EmptyState
+            icon={Megaphone}
+            title={search || statusFilter !== "all" ? "No campaigns found" : "No campaigns yet"}
+            description={
+              search || statusFilter !== "all"
+                ? "Try a different search term or status filter."
+                : "Create your first campaign to organize leads and sequences."
+            }
+            action={
+              !search &&
+              statusFilter === "all" && (
+                <Button size="sm" onClick={() => setShowModal(true)}>
+                  <Plus size={15} /> Create campaign
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="divide-y divide-[#EEF3EF]">
+            {filteredCampaigns.map((campaign) => (
+              <div
+                key={String(campaign.id)}
+                className="flex flex-col justify-between gap-4 p-5 transition hover:bg-[#FAFCFA] sm:flex-row sm:items-center"
+              >
+                <div className="flex min-w-0 items-start gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAF5ED] text-[#32724C]">
+                    <Megaphone size={19} />
                   </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-4">
-                    <span className="text-xs px-3 py-1.5 rounded-full bg-[#26372C] text-[#B8F28B]">
-                      {campaign.status}
-                    </span>
-
-                    <button
-                      onClick={() => deleteCampaign(campaign.id)}
-                      className="p-2 text-red-400 hover:bg-red-500/10 rounded-lg transition"
-                      title="Delete campaign"
+                  <div className="min-w-0">
+                    <Link
+                      href={`/campaigns/${encodeURIComponent(String(campaign.id))}`}
+                      className="inline-flex items-center gap-1.5 font-semibold text-[#14241E] transition hover:text-[#245B3D]"
                     >
-                      <Trash2 size={17} />
-                    </button>
+                      <span className="truncate">{campaign.name}</span>
+                      <ArrowUpRight size={14} className="shrink-0 text-gray-400" />
+                    </Link>
+                    <p className="mt-1 line-clamp-2 text-xs text-[#66786E]">
+                      {campaign.description || "No description provided"}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#8B9C92]">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar size={12} />
+                        Created {formatDate(campaign.createdAt)}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Users size={12} />
+                        {campaign.leadIds?.length || 0} leads assigned
+                      </span>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
 
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md bg-[#10271E] border border-[#31513F] rounded-2xl p-6">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-bold">Create Campaign</h2>
-              <button
-                onClick={() => setShowModal(false)}
-                className="text-[#9AB7A8] hover:text-white"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm text-[#B7CBBE] mb-2">
-                  Campaign Name *
-                </label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. SaaS Startup Outreach"
-                  className="w-full bg-[#071A14] border border-[#31513F] rounded-lg px-4 py-3 text-sm outline-none focus:border-[#B8F28B]"
-                />
+                <div className="flex items-center justify-between gap-3 sm:justify-end">
+                  <Badge variant={getStatusBadgeVariant(campaign.status)}>
+                    {campaign.status}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => setCampaignToDelete(campaign)}
+                    aria-label={`Delete ${campaign.name}`}
+                    className="rounded-lg p-2 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
               </div>
-
-              <div>
-                <label className="block text-sm text-[#B7CBBE] mb-2">
-                  Description
-                </label>
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="What is this campaign about?"
-                  rows={3}
-                  className="w-full bg-[#071A14] border border-[#31513F] rounded-lg px-4 py-3 text-sm outline-none focus:border-[#B8F28B] resize-none"
-                />
-              </div>
-
-              <button
-                onClick={addCampaign}
-                className="w-full bg-[#B8F28B] text-[#10271B] py-3 rounded-xl font-semibold hover:bg-[#A5E878] transition"
-              >
-                Create Campaign
-              </button>
-            </div>
+            ))}
           </div>
-        </div>
-      )}
-    </main>
+        )}
+      </Card>
+
+      <Modal
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        title="Create campaign"
+        description="Set up a new outreach campaign in your workspace."
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">
+              Campaign name *
+            </label>
+            <input
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. SaaS Startup Outreach"
+              className="w-full rounded-lg border border-[#DCE5DE] px-3 py-2.5 text-sm outline-none focus:border-[#62B98B]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">
+              Description
+            </label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What is this campaign about?"
+              rows={3}
+              className="w-full resize-none rounded-lg border border-[#DCE5DE] px-3 py-2.5 text-sm outline-none focus:border-[#62B98B]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <Button variant="secondary" onClick={() => setShowModal(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Create campaign</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(campaignToDelete)}
+        onClose={() => setCampaignToDelete(null)}
+        onConfirm={handleDeleteConfirm}
+        title="Delete campaign?"
+        description={
+          campaignToDelete
+            ? `Are you sure you want to delete "${campaignToDelete.name}"?`
+            : ""
+        }
+        confirmLabel="Delete campaign"
+      />
+    </AppShell>
   );
 }

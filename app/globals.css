@@ -2,11 +2,19 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f7f9f7;
+  --background: #f5f7f5;
+  --surface: #ffffff;
+  --surface-subtle: #fafcfa;
+  --border: #e5ece6;
   --foreground: #14241e;
+  --sidebar: #142a21;
   --green: #173d30;
+  --green-hover: #245943;
   --mint: #b9f1d1;
-  --muted: #74827a;
+  --mint-strong: #62b98b;
+  --mint-soft: #eaf5ed;
+  --muted: #66786e;
+  --danger: #dc2626;
 }
 
 * {
@@ -18,7 +26,22 @@ body {
   margin: 0;
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.2s ease-out both;
 }
 
 a {

@@ -1,169 +1,311 @@
-
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   Megaphone,
   Calendar,
   Users,
   Mail,
+  CalendarClock,
+  Check,
+  ShieldCheck,
 } from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { Card, StatCard } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Badge, getStatusBadgeVariant } from "@/components/ui/Badge";
+import { LoadingState } from "@/components/ui/LoadingState";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useToast } from "@/components/ui/Toast";
+import { STORAGE_KEYS, useLocalStorageValue } from "@/lib/storage";
+import { addActivity } from "@/app/lib/activity";
+import { formatDate } from "@/lib/utils";
+import type { Campaign, CampaignStatus, EmailSequence, EntityId, Lead } from "@/lib/types";
 
-type Campaign = {
-  id: number;
-  name: string;
-  description: string;
-  status: "Draft" | "Active" | "Completed";
-  createdAt: string;
-};
+const EMPTY_CAMPAIGNS: Campaign[] = [];
+const EMPTY_LEADS: Lead[] = [];
+const EMPTY_SEQUENCES: EmailSequence[] = [];
 
 function CampaignDetailsContent() {
+  const toast = useToast();
   const params = useParams<{ id: string }>();
-  const router = useRouter();
+  const targetId = decodeURIComponent(params.id || "");
 
-  const [campaign, setCampaign] = useState<Campaign | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [campaigns, setCampaigns] = useLocalStorageValue<Campaign[]>(
+    STORAGE_KEYS.campaigns,
+    EMPTY_CAMPAIGNS
+  );
+  const [leads] = useLocalStorageValue<Lead[]>(STORAGE_KEYS.leads, EMPTY_LEADS);
+  const [sequences] = useLocalStorageValue<EmailSequence[]>(
+    STORAGE_KEYS.sequences,
+    EMPTY_SEQUENCES
+  );
 
-  useEffect(() => {
-    const stored = localStorage.getItem("coldmail-campaigns");
+  const safeCampaigns = Array.isArray(campaigns) ? campaigns : EMPTY_CAMPAIGNS;
+  const safeLeads = Array.isArray(leads) ? leads : EMPTY_LEADS;
+  const safeSequences = Array.isArray(sequences) ? sequences : EMPTY_SEQUENCES;
 
-    if (stored) {
-      try {
-        const campaigns: Campaign[] = JSON.parse(stored);
+  const [confirmActivate, setConfirmActivate] = useState(false);
 
-        const selectedCampaign = campaigns.find(
-          (item) => item.id === Number(params.id)
-        );
+  const campaign = safeCampaigns.find((item) => String(item.id) === targetId);
 
-        setCampaign(selectedCampaign || null);
-      } catch {
-        setCampaign(null);
-      }
-    }
-
-    setIsLoaded(true);
-  }, [params.id]);
-
-  if (!isLoaded) {
-    return (
-      <main className="min-h-screen bg-[#071A14] text-white flex items-center justify-center">
-        Loading campaign...
-      </main>
+  function updateCampaign(patch: Partial<Campaign>, message?: string) {
+    if (!campaign) return;
+    const now = new Date().toISOString();
+    setCampaigns((prev) =>
+      (Array.isArray(prev) ? prev : []).map((item) =>
+        String(item.id) === String(campaign.id)
+          ? { ...item, ...patch, updatedAt: now }
+          : item
+      )
     );
+    if (message) {
+      addActivity("Campaign updated", message, "campaign");
+      toast.success("Campaign updated", message);
+    }
+  }
+
+  function handleStatusChange(nextStatus: CampaignStatus) {
+    if (!campaign) return;
+    if (nextStatus === "Active") {
+      setConfirmActivate(true);
+      return;
+    }
+    updateCampaign(
+      { status: nextStatus },
+      `"${campaign.name}" status changed to ${nextStatus}.`
+    );
+  }
+
+  function toggleLeadAssignment(leadId: EntityId) {
+    if (!campaign) return;
+    const current = new Set((campaign.leadIds || []).map((id) => String(id)));
+    const key = String(leadId);
+    const nextIds = current.has(key)
+      ? (campaign.leadIds || []).filter((id) => String(id) !== key)
+      : [...(campaign.leadIds || []), leadId];
+    updateCampaign({ leadIds: nextIds });
   }
 
   if (!campaign) {
     return (
-      <main className="min-h-screen bg-[#071A14] text-white p-6 md:p-10">
-        <div className="max-w-4xl mx-auto">
-          <button
-            onClick={() => router.push("/campaigns")}
-            className="flex items-center gap-2 text-[#9AB7A8] hover:text-white mb-8"
-          >
-            <ArrowLeft size={17} />
-            Back to Campaigns
-          </button>
-
-          <h1 className="text-2xl font-bold">Campaign not found</h1>
-          <p className="text-[#9AB7A8] mt-2">
-            This campaign may have been deleted.
+      <AppShell title="Campaign not found" breadcrumb="Workspace / Campaigns">
+        <Card className="p-8 text-center">
+          <h2 className="text-lg font-bold text-[#14241E]">Campaign not found</h2>
+          <p className="mt-2 text-sm text-[#66786E]">
+            This campaign may have been deleted or does not exist.
           </p>
-        </div>
-      </main>
+          <Link href="/campaigns" className="mt-5 inline-block">
+            <Button variant="secondary">
+              <ArrowLeft size={15} /> Back to Campaigns
+            </Button>
+          </Link>
+        </Card>
+      </AppShell>
     );
   }
 
+  const assignedSet = new Set((campaign.leadIds || []).map((id) => String(id)));
+
   return (
-    <main className="min-h-screen bg-[#071A14] text-white p-6 md:p-10">
-      <div className="max-w-5xl mx-auto">
-        <button
-          onClick={() => router.push("/campaigns")}
-          className="flex items-center gap-2 text-sm text-[#9AB7A8] hover:text-white mb-8"
-        >
-          <ArrowLeft size={17} />
-          Back to Campaigns
-        </button>
-
-        <div className="mb-8">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-3 bg-[#193A29] rounded-xl text-[#B8F28B]">
-              <Megaphone size={25} />
+    <AppShell
+      title={campaign.name}
+      breadcrumb="Workspace / Campaigns / Details"
+      actions={
+        <Link href="/campaigns">
+          <Button variant="secondary" size="sm">
+            <ArrowLeft size={15} /> Back to Campaigns
+          </Button>
+        </Link>
+      }
+    >
+      <Card className="mb-6 p-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#EAF5ED] text-[#32724C]">
+              <Megaphone size={22} />
             </div>
-            <span className="text-sm text-[#B8F28B]">
-              Campaign Details
-            </span>
-          </div>
-
-          <h1 className="text-3xl font-bold">{campaign.name}</h1>
-
-          <p className="text-[#9AB7A8] mt-3">
-            {campaign.description || "No description provided."}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
-          <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-            <Calendar className="text-[#B8F28B] mb-4" />
-            <p className="font-semibold">{campaign.createdAt}</p>
-            <p className="text-sm text-[#9AB7A8] mt-1">Created on</p>
-          </div>
-
-          <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-            <Megaphone className="text-[#B8F28B] mb-4" />
-            <p className="font-semibold">{campaign.status}</p>
-            <p className="text-sm text-[#9AB7A8] mt-1">Campaign status</p>
-          </div>
-
-          <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-5">
-            <Users className="text-[#B8F28B] mb-4" />
-            <p className="font-semibold">0</p>
-            <p className="text-sm text-[#9AB7A8] mt-1">Selected leads</p>
-          </div>
-        </div>
-
-        <div className="bg-[#10271E] border border-[#234333] rounded-2xl p-6">
-          <h2 className="text-xl font-semibold mb-2">
-            Campaign Workspace
-          </h2>
-
-          <p className="text-sm text-[#9AB7A8] mb-6">
-            Organize leads and email drafts for this campaign.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-[#0B2017] border border-[#234333] rounded-xl p-5">
-              <Users className="text-[#B8F28B] mb-3" size={22} />
-              <h3 className="font-semibold">Manage Leads</h3>
-              <p className="text-sm text-[#9AB7A8] mt-2">
-                Select leads for this campaign.
+            <div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-xl font-bold text-[#14241E]">{campaign.name}</h2>
+                <Badge variant={getStatusBadgeVariant(campaign.status)}>
+                  {campaign.status}
+                </Badge>
+              </div>
+              <p className="mt-1.5 text-sm text-[#66786E]">
+                {campaign.description || "No description provided."}
               </p>
-              <button
-                onClick={() => router.push("/leads")}
-                className="mt-4 text-sm text-[#B8F28B] font-semibold hover:underline"
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#7D8E84]">
+                Linked sequence
+              </label>
+              <select
+                value={campaign.sequenceId ? String(campaign.sequenceId) : ""}
+                onChange={(e) =>
+                  updateCampaign(
+                    { sequenceId: e.target.value || undefined },
+                    `Updated sequence assignment for "${campaign.name}".`
+                  )
+                }
+                className="rounded-lg border border-[#DCE5DE] bg-white px-3 py-2 text-sm outline-none focus:border-[#62B98B]"
               >
-                Open Leads →
-              </button>
+                <option value="">None selected</option>
+                {safeSequences.map((seq) => (
+                  <option key={String(seq.id)} value={String(seq.id)}>
+                    {seq.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="bg-[#0B2017] border border-[#234333] rounded-xl p-5">
-              <Mail className="text-[#B8F28B] mb-3" size={22} />
-              <h3 className="font-semibold">Email Drafts</h3>
-              <p className="text-sm text-[#9AB7A8] mt-2">
-                Create and manage outreach emails.
-              </p>
-              <button
-                onClick={() => router.push("/writer")}
-                className="mt-4 text-sm text-[#B8F28B] font-semibold hover:underline"
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#7D8E84]">
+                Status
+              </label>
+              <select
+                value={campaign.status}
+                onChange={(e) => handleStatusChange(e.target.value as CampaignStatus)}
+                className="rounded-lg border border-[#DCE5DE] bg-white px-3 py-2 text-sm outline-none focus:border-[#62B98B]"
               >
-                Open Email Writer →
-              </button>
+                <option value="Draft">Draft</option>
+                <option value="Scheduled">Scheduled</option>
+                <option value="Active">Active</option>
+                <option value="Paused">Paused</option>
+                <option value="Completed">Completed</option>
+                <option value="Cancelled">Cancelled</option>
+              </select>
             </div>
           </div>
         </div>
+      </Card>
+
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard title="Created on" value={formatDate(campaign.createdAt)} icon={Calendar} />
+        <StatCard title="Campaign status" value={campaign.status} icon={Megaphone} />
+        <StatCard title="Assigned leads" value={assignedSet.size} icon={Users} />
       </div>
-    </main>
+
+      {/* Lead Assignment */}
+      <Card className="mb-6 p-6">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-[#14241E]">
+              Campaign Recipients
+            </h3>
+            <p className="mt-0.5 text-xs text-[#7D8E84]">
+              Select which leads belong to this campaign. Unsubscribed/bounced
+              contacts are automatically flagged.
+            </p>
+          </div>
+          <Link href="/leads">
+            <Button variant="secondary" size="sm">
+              Manage Leads
+            </Button>
+          </Link>
+        </div>
+
+        {safeLeads.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-[#D3E0D7] bg-[#FAFCFA] p-6 text-center text-xs text-[#7D8E84]">
+            No leads available yet. Add leads first to assign them to this campaign.
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+            {safeLeads.map((lead) => {
+              const selected = assignedSet.has(String(lead.id));
+              const suppressed =
+                lead.status === "unsubscribed" || lead.status === "bounced";
+              return (
+                <button
+                  key={String(lead.id)}
+                  type="button"
+                  onClick={() => toggleLeadAssignment(lead.id)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${
+                    selected
+                      ? "border-[#62B98B] bg-[#F0F8F3]"
+                      : "border-[#E5ECE6] bg-white hover:bg-[#FAFCFA]"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                        selected
+                          ? "border-[#173D30] bg-[#173D30] text-white"
+                          : "border-[#C5D2C9] bg-white"
+                      }`}
+                    >
+                      {selected && <Check size={12} />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#14241E]">
+                        {lead.name}
+                      </p>
+                      <p className="truncate text-xs text-[#66786E]">
+                        {lead.email} · {lead.company}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge variant={suppressed ? "danger" : getStatusBadgeVariant(lead.status || "new")}>
+                    <span className="capitalize">{lead.status || "new"}</span>
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-6">
+        <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[#173D30]">
+          <ShieldCheck size={17} />
+          Quick Workspace Links
+        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Link
+            href="/sequences"
+            className="rounded-xl border border-[#E5ECE6] bg-[#FAFCFA] p-4 transition hover:border-[#8FC7A3] hover:bg-white"
+          >
+            <CalendarClock size={19} className="mb-2 text-[#32724C]" />
+            <h4 className="text-sm font-semibold text-[#14241E]">Edit Sequences</h4>
+            <p className="mt-1 text-xs text-[#66786E]">
+              Configure multi-step subjects, messages, and delays.
+            </p>
+          </Link>
+          <Link
+            href="/writer"
+            className="rounded-xl border border-[#E5ECE6] bg-[#FAFCFA] p-4 transition hover:border-[#8FC7A3] hover:bg-white"
+          >
+            <Mail size={19} className="mb-2 text-[#32724C]" />
+            <h4 className="text-sm font-semibold text-[#14241E]">AI Email Writer</h4>
+            <p className="mt-1 text-xs text-[#66786E]">
+              Generate personalized variations for your recipients.
+            </p>
+          </Link>
+        </div>
+      </Card>
+
+      <ConfirmDialog
+        open={confirmActivate}
+        onClose={() => setConfirmActivate(false)}
+        onConfirm={() => {
+          setConfirmActivate(false);
+          updateCampaign(
+            { status: "Active" },
+            `"${campaign.name}" marked Active. Real sending stays disabled unless EMAIL_SENDING_ENABLED=true and OAuth is connected.`
+          );
+        }}
+        title="Confirm campaign activation"
+        description="Automated email sending remains safely disabled by default until you connect an OAuth email account and set EMAIL_SENDING_ENABLED=true on the server. Mark this campaign as Active?"
+        confirmLabel="Confirm & Activate"
+        variant="primary"
+      />
+    </AppShell>
   );
 }
 
@@ -171,9 +313,9 @@ export default function CampaignDetailsPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#071A14] text-white flex items-center justify-center">
-          Loading campaign...
-        </main>
+        <AppShell title="Campaign" breadcrumb="Workspace / Campaigns">
+          <LoadingState label="Loading campaign..." />
+        </AppShell>
       }
     >
       <CampaignDetailsContent />
