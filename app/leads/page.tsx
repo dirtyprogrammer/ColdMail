@@ -236,7 +236,7 @@ export default function LeadsPage() {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = typeof reader.result === "string" ? reader.result : "";
       const existing = new Set(safeLeads.map((l) => l.email.toLowerCase()));
       const result = parseLeadsCsv(text, existing);
